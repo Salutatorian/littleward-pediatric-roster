@@ -11,6 +11,7 @@ import {
   uid,
   checkState,
   migrateStaffing,
+  fillRoster,
 } from "./domain.mjs";
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
@@ -284,13 +285,13 @@ function roster(p, v) {
   return `<div class="sheet-controls"><label>Schedule <select id="period" aria-label="Scheduling period">${options(
     s.periods.map((p) => [p.id, `${p.start} · ${p.days} days`]),
     s.active,
-  )}</select></label><button id="newperiod" ${manager() ? "" : "disabled"}>New period</button><button id="request">Time off / swap request</button><button id="csv">Export CSV</button><button id="print">Print sheet</button><button id="publish" ${manager() ? "" : "disabled"}>Publish roster</button><input id="search" aria-label="Find a nurse" placeholder="Find a nurse" value="${esc(search)}"></div><section class="paper-sheet"><div class="sheet-title"><h1>PEDIATRIC UNIT NURSING WORK SCHEDULE</h1><p>${fmt(date(p, 0), { month: "long", day: "numeric", year: "numeric" })} to ${fmt(date(p, p.days - 1), { month: "long", day: "numeric", year: "numeric" })}</p><p>${p.days} days · ${payCount} × 14-day pay periods · 80h regular per pay period · <strong>${p.status.toUpperCase()}</strong></p></div><div class="sheet-help">Yellow: working · /: off · c: charge · *: charge qualified</div><div class="table-scroll"><table class="roster paper-grid" aria-label="Day shift schedule">${cols}${headers("DAY SHIFT")}<tbody>${rows(visible.filter((n) => group(n) === "day"))}</tbody></table><table class="roster paper-grid night-section" aria-label="Night shift schedule">${cols}${headers("NIGHT SHIFT")}<tbody>${rows(visible.filter((n) => group(n) === "night"))}</tbody></table><table class="roster paper-grid coverage-table" aria-label="Daily coverage validation">${cols}<tbody>${coverageRows}</tbody></table></div><div class="sheet-notes"><div><strong>SHIFT KEY</strong><p>${Object.entries(
+  )}</select></label><button id="newperiod" ${manager() ? "" : "disabled"}>New period</button><button id="fill" ${manager() ? "" : "disabled"}>Fill schedule</button><button id="request">Time off / swap request</button><button id="csv">Export CSV</button><button id="print">Print sheet</button><button id="publish" ${manager() ? "" : "disabled"}>Publish roster</button><input id="search" aria-label="Find a nurse" placeholder="Find a nurse" value="${esc(search)}"></div><section class="paper-sheet"><div class="sheet-title"><h1>PEDIATRIC UNIT NURSING WORK SCHEDULE</h1><p>${fmt(date(p, 0), { month: "long", day: "numeric", year: "numeric" })} to ${fmt(date(p, p.days - 1), { month: "long", day: "numeric", year: "numeric" })}</p><p>${p.days} days · ${payCount} × 14-day pay periods · 80h regular per pay period · <strong>${p.status.toUpperCase()}</strong></p></div><div class="sheet-help">Yellow: working · /: off · c: charge · *: charge qualified</div><div class="table-scroll"><table class="roster paper-grid" aria-label="Day shift schedule">${cols}${headers("DAY SHIFT")}<tbody>${rows(visible.filter((n) => group(n) === "day"))}</tbody></table><table class="roster paper-grid night-section" aria-label="Night shift schedule">${cols}${headers("NIGHT SHIFT")}<tbody>${rows(visible.filter((n) => group(n) === "night"))}</tbody></table><table class="roster paper-grid coverage-table" aria-label="Daily coverage validation">${cols}<tbody>${coverageRows}</tbody></table></div><div class="sheet-notes"><div><strong>SHIFT KEY</strong><p>${Object.entries(
     s.shifts,
   )
     .filter(([code]) => code !== "OFF")
     .map(
       ([code, x]) =>
-        `<span><b>${code}</b> = ${x.start ? x.start + "–" + x.end : esc(x.label)}</span>`,
+        `<span><b>${code}</b> = ${x.start ? x.start + "–" + x.end : esc(x.label)}${code === "n4" ? " (next morning)" : ""}</span>`,
     )
     .join(
       " · ",
@@ -305,12 +306,49 @@ function requests() {
           .reverse()
           .map(
             (r) =>
-              `<article class="request-card"><span class="badge">${esc(r.status)}</span><h3>${esc(s.staff.find((n) => n.id === r.staff)?.name)}</h3><p>${esc(r.type)} · ${r.period === s.active ? "Current period" : esc(s.periods.find((p) => p.id === r.period)?.start)} · Day ${r.day + 1}${r.end > r.day ? "–" + (r.end + 1) : ""}${r.type === "PTO" ? " · " + r.hours + "h PTO" : ""}</p>${r.type === "Swap" ? `<p>With ${esc(s.staff.find((n) => n.id === r.other)?.name)} · manager approval records agreement</p>` : ""}${r.status === "Pending" && manager() ? `<div class="actions"><button data-approve="${r.id}" class="primary">Approve</button><button data-decline="${r.id}">Decline</button></div>` : ""}</article>`,
+              `<article class="request-card"><span class="badge">${esc(r.status)}</span><h3>${esc(s.staff.find((n) => n.id === r.staff)?.name)}</h3><p>${esc(r.type)} · ${r.period === s.active ? "Current period" : esc(s.periods.find((p) => p.id === r.period)?.start)} · Day ${r.day + 1}${r.end > r.day ? "–" + (r.end + 1) : ""}${r.type === "PTO" ? " · " + r.hours + "h PTO" : ""}</p>${r.basis ? `<p>${esc(r.basis)}</p>` : ""}${r.type === "Swap" ? `<p>With ${esc(s.staff.find((n) => n.id === r.other)?.name)} · manager approval records agreement</p>` : ""}${r.status === "Pending" && manager() ? `<div class="actions"><button data-approve="${r.id}" class="primary">Approve</button><button data-decline="${r.id}">Decline</button></div>` : ""}</article>`,
           )
           .join("")
       : '<p class="empty">No requests.</p>'
-  }</div></section>`;
+  }</div></section>${holidayTable()}`;
 }
+function holidayTable() {
+  const year = +period(s).start.slice(0, 4);
+  return `<section class="panel holiday-panel"><div class="panel-heading"><h2>Holiday rotation · ${year}</h2></div><div class="table-scroll"><table class="holiday-table"><thead><tr><th>Nurse</th><th>Thanksgiving</th><th>Christmas priority</th><th>Christmas off</th><th></th></tr></thead><tbody>${s.staff
+    .map((n) => {
+      const h = s.holidayHistory?.find(
+          (h) => h.staff === n.id && h.year === year,
+        ),
+        requests = s.requests.filter(
+          (r) =>
+            r.staff === n.id &&
+            r.type === "R" &&
+            s.periods.some(
+              (p) =>
+                p.id === r.period &&
+                date(p, r.day).getUTCMonth() === 11 &&
+                [24, 25].includes(date(p, r.day).getUTCDate()),
+            ),
+        );
+      return `<tr><th>${esc(n.name)}</th><td>${h ? (h.thanksgivingOff ? "Off" : "Worked") : "Not recorded"}</td><td>${h ? (h.thanksgivingOff ? "Normal" : "Higher") : "—"}</td><td>${
+        requests.length
+          ? requests
+              .map(
+                (r) =>
+                  `${fmt(
+                    date(
+                      s.periods.find((p) => p.id === r.period),
+                      r.day,
+                    ),
+                  )} (${esc(r.status)})`,
+              )
+              .join(", ")
+          : "—"
+      }</td><td><button data-holiday="${n.id}" ${manager() ? "" : "disabled"}>Edit</button></td></tr>`;
+    })
+    .join("")}</tbody></table></div></section>`;
+}
+
 function team() {
   return `<section class="panel"><div class="panel-heading"><div><h2>Staff and PTO balances</h2></div><button id="addstaff" ${manager() ? "" : "disabled"}>Add staff / relief nurse</button></div><div class="cards">${s.staff
     .map(
@@ -328,7 +366,7 @@ function history() {
   return `<section class="panel"><div class="panel-heading"><div><span class="eyebrow">AUDIT TRAIL</span><h2>History</h2></div><button id="backup">Export backup</button></div><div class="history">${s.history.length ? s.history.map((h) => `<article><span class="history-dot"></span><div><strong>${esc(h.action)}</strong><p>${esc(h.actor)} · ${esc(new Date(h.at).toLocaleString())}${h.version ? " · v" + h.version : ""}</p></div></article>`).join("") : '<p class="empty">No changes.</p>'}</div></section>`;
 }
 function settings() {
-  return `<section class="panel"><div class="panel-heading"><div><span class="eyebrow">PLANNING RULES</span><h2>Settings</h2></div><button id="rules" ${manager() ? "" : "disabled"}>Edit rules</button></div><div class="settings-grid"><article><h3>Coverage & hours</h3><p>${s.settings.day} day nurses · ${s.settings.night} night nurses daily</p><p>${s.settings.charge} charge nurse per ${s.settings.chargeScope} · ${s.settings.chargeConfirmed ? "Confirmed" : "Unconfirmed"}</p><p>${s.settings.planningHours}h planning shifts · ${s.settings.breakMinutes} unpaid minutes per worked shift</p><p>Worked hours only; leave excluded. Overtime: ${s.settings.allowOvertime ? "allowed" : "not allowed"}.</p></article><article><h3>Offline & shared access</h3><p>${mode === "local" ? "Storage: this browser." : "Storage: shared server and offline cache."}</p><button id="sync">Sync now</button> <button id="backup">Export backup</button> <button id="restore" ${manager() ? "" : "disabled"}>Restore backup</button><p>Sign-out keeps cached data on this device.</p></article></div><div class="notice">Confirm N and e4b times. Partial shifts do not count as full coverage. Do not enter patient information.</div><div class="shift-catalog">${Object.entries(
+  return `<section class="panel"><div class="panel-heading"><div><span class="eyebrow">PLANNING RULES</span><h2>Settings</h2></div><button id="rules" ${manager() ? "" : "disabled"}>Edit rules</button></div><div class="settings-grid"><article><h3>Coverage & hours</h3><p>${s.settings.day} day nurses · ${s.settings.night} night nurses daily</p><p>${s.settings.charge} charge nurse per ${s.settings.chargeScope} · ${s.settings.chargeConfirmed ? "Confirmed" : "Unconfirmed"}</p><p>${s.settings.planningHours}h planning shifts · ${s.settings.breakMinutes} unpaid minutes per worked shift</p><p>Worked hours only; leave excluded. Overtime: ${s.settings.allowOvertime ? "allowed" : "not allowed"}.</p></article><article><h3>Offline & shared access</h3><p>${mode === "local" ? "Storage: this browser." : "Storage: shared server and offline cache."}</p><button id="sync">Sync now</button> <button id="backup">Export backup</button> <button id="restore" ${manager() ? "" : "disabled"}>Restore backup</button><p>Sign-out keeps cached data on this device.</p></article></div><div class="notice">Confirm N and e4b times. Coverage is checked across the entire shift, including combined short shifts. Do not enter patient information.</div><div class="shift-catalog">${Object.entries(
     s.shifts,
   )
     .map(
@@ -341,6 +379,42 @@ function bind() {
   const on = (id, fn) => {
     if ($(id)) $(id).onclick = fn;
   };
+  on("#fill", () => {
+    commit(fillRoster(s), "Filled schedule");
+  });
+  document.querySelectorAll("[data-holiday]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const id = b.dataset.holiday,
+          year = +period(s).start.slice(0, 4),
+          h = s.holidayHistory?.find((h) => h.staff === id && h.year === year);
+        openModal(
+          "Holiday history",
+          `<p>${esc(s.staff.find((n) => n.id === id).name)} · ${year}</p><label>Thanksgiving<select name="off">${options(
+            [
+              ["worked", "Worked"],
+              ["off", "Off"],
+              ["unknown", "Not recorded"],
+            ],
+            h ? (h.thanksgivingOff ? "off" : "worked") : "unknown",
+          )}</select></label><button class="primary">Save</button>`,
+          (f) => {
+            const next = copy(s);
+            next.holidayHistory = (next.holidayHistory || []).filter(
+              (h) => !(h.staff === id && h.year === year),
+            );
+            if (f.off !== "unknown")
+              next.holidayHistory.push({
+                staff: id,
+                year,
+                thanksgivingOff: f.off === "off",
+              });
+            commit(next, "Updated holiday history");
+            $("#modal").close();
+          },
+        );
+      }),
+  );
   on("#addstaff", () =>
     openModal(
       "Add staff or relief nurse",
@@ -384,11 +458,13 @@ function bind() {
   on("#newperiod", () =>
     openModal(
       "Create a scheduling period",
-      `<label>Start date<input name="start" type="date" required></label><label>Days<input name="days" type="number" min="1" max="42" value="28" required></label><p>Default: 28 days = two 14-day pay periods, 80h each.</p><label class="check"><input name="duplicate" type="checkbox" checked> Reuse working shifts (leave is not copied)</label><button class="primary">Create period</button>`,
+      `<label>Start date<input name="start" type="date" required></label><label>Days<input name="days" type="number" min="1" max="42" value="28" required></label><p>Default: 28 days = two 14-day pay periods, 80h each.</p><label class="check"><input name="duplicate" type="checkbox"> Copy current working shifts instead of filling schedule</label><button class="primary">Create period</button>`,
       (f) => {
         payWindow = 0;
         commit(
-          newPeriod(s, f.start, +f.days, !!f.duplicate),
+          f.duplicate
+            ? newPeriod(s, f.start, +f.days, true)
+            : fillRoster(newPeriod(s, f.start, +f.days, false), false),
           "Created period " + f.start,
         );
         $("#modal").close();
@@ -594,11 +670,11 @@ function bind() {
           x = s.shifts[code];
         openModal(
           "Configure " + code,
-          `<label>Description<input name="label" value="${esc(x.label)}" required></label><div class="form-grid"><label>Start<input name="start" type="time" value="${x.start || ""}"></label><label>End<input name="end" type="time" value="${x.end || ""}"></label><label>Elapsed worked hours<input name="hours" type="number" min="0" max="24" step="0.25" value="${x.hours}" required></label></div><label>Counts as a full coverage position<select name="coverage">${options(
+          `<label>Description<input name="label" value="${esc(x.label)}" required></label><div class="form-grid"><label>Start<input name="start" type="time" value="${x.start || ""}"></label><label>End<input name="end" type="time" value="${x.end || ""}"></label><label>Elapsed worked hours<input name="hours" type="number" min="0" max="24" step="0.25" value="${x.hours}" required></label></div><label>Coverage group<select name="coverage">${options(
             [
-              ["", "No"],
-              ["day", "Full day"],
-              ["night", "Full night"],
+              ["", "No coverage"],
+              ["day", "Day"],
+              ["night", "Night"],
             ],
             x.coverage || "",
           )}</select></label><p>Exact code is preserved. Hours can reflect your local payroll policy.</p><button class="primary">Save shift</button>`,

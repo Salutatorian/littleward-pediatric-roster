@@ -768,3 +768,24 @@ dialog p {
   color: #111;
   font-size: 0.65rem;
 }
+
+.holiday-panel {
+  margin-top: 16px;
+}
+.holiday-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+.holiday-table td,
+.holiday-table th {
+  border: 1px solid #888;
+  padding: 8px;
+  text-align: left;
+}
+.holiday-table thead th {
+  background: #eee;
+}
+.holiday-table tbody th {
+  font-weight: normal;
+}

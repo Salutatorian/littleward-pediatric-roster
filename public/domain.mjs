@@ -70,10 +70,11 @@ export function seed() {
         };
     }
   });
-  return {
+  const initial = {
     schema: 1,
     staffingRevision: 2,
     overtimeRevision: 1,
+    patternRevision: 1,
     active: p.id,
     staff,
     shifts,
@@ -91,7 +92,10 @@ export function seed() {
       breakMinutes: 0,
     },
   };
+  initial.holidayHistory = exampleHolidayHistory(initial);
+  return fillRoster(initial, false, true);
 }
+
 export function migrateStaffing(state) {
   if (state.staffingRevision === 2) return migrateOvertime(state);
   const s = copy(state),
@@ -175,10 +179,10 @@ export function migrateStaffing(state) {
   s.overtimeRevision = 1;
   s.staffingRevision = 2;
   for (const p of s.periods) p.status = "Draft";
-  return s;
+  return migratePattern(s);
 }
 function migrateOvertime(state) {
-  if (state.overtimeRevision === 1) return state;
+  if (state.overtimeRevision === 1) return migratePattern(state);
   const s = copy(state);
   s.settings.allowOvertime = true;
   s.overtimeRevision = 1;
@@ -212,14 +216,14 @@ export function validate(s) {
       nightCharge: 0,
       invalid: [],
     };
+    result.day = minimumCoverage(s, p, d, "day");
+    result.night = minimumCoverage(s, p, d, "night");
+    result.dayCharge = minimumCoverage(s, p, d, "day", true);
+    result.nightCharge = minimumCoverage(s, p, d, "night", true);
     for (const n of s.staff) {
       const c = cell(p, n.id, d),
         sh = s.shifts[c.code];
-      if (sh?.coverage) {
-        result[sh.coverage]++;
-        if (c.charge && n.qualified) result[`${sh.coverage}Charge`]++;
-      }
-      if (c.charge && (!n.qualified || !sh?.coverage))
+      if (c.charge && (!n.qualified || !sh?.coverage || !sh.hours))
         result.invalid.push(n.name);
     }
     days.push(result);
@@ -473,4 +477,244 @@ export function checkState(s) {
       throw Error("Invalid request dates");
   }
   return true;
+}
+
+function shortShiftCodes(s) {
+  for (const code of ["d", "e", "e4", "E4", "e4b"])
+    if (s.shifts[code]) s.shifts[code].coverage ??= "day";
+  s.shifts.n ??= {
+    label: "Short night",
+    start: "19:00",
+    end: "03:30",
+    hours: 8.5,
+    coverage: "night",
+  };
+  s.shifts.n4 ??= {
+    label: "Night end (following morning)",
+    start: "03:00",
+    end: "07:30",
+    hours: 4.5,
+    coverage: "night",
+  };
+}
+function exampleHolidayHistory(s) {
+  const year = +period(s).start.slice(0, 4);
+  return s.staff.map((n, i) => ({
+    staff: n.id,
+    year,
+    thanksgivingOff: i >= 4,
+  }));
+}
+function dayDate(p, day) {
+  const date = new Date(p.start + "T12:00:00Z");
+  date.setUTCDate(date.getUTCDate() + day);
+  return date.toISOString().slice(0, 10);
+}
+export function fillRoster(state, saveSnapshot = true, demoHolidays = false) {
+  const s = copy(state),
+    p = period(s);
+  shortShiftCodes(s);
+  if (saveSnapshot)
+    s.previousSchedules = [...(s.previousSchedules || []), copy(p)];
+  const groups = ["day", "night"].map((group) =>
+    s.staff.filter((n) => (n.group || "day") === group),
+  );
+  if (demoHolidays) {
+    for (const nurses of groups) {
+      const year = +p.start.slice(0, 4),
+        priority = nurses.filter((n) =>
+          s.holidayHistory?.some(
+            (h) => h.staff === n.id && h.year === year && !h.thanksgivingOff,
+          ),
+        );
+      for (const [index, n] of priority.slice(0, 2).entries()) {
+        const requested = `${year}-12-${index === 0 ? "25" : "24"}`,
+          day = Array.from({ length: p.days }, (_, d) => d).find(
+            (d) => dayDate(p, d) === requested,
+          );
+        if (
+          day !== undefined &&
+          !s.requests.some(
+            (r) => r.period === p.id && r.staff === n.id && r.day === day,
+          )
+        )
+          s.requests.push({
+            id: uid(),
+            period: p.id,
+            staff: n.id,
+            type: "R",
+            day,
+            end: day,
+            status: "Approved",
+            holiday: "Christmas",
+            basis: "Worked Thanksgiving",
+          });
+      }
+      const n = nurses.find((n) =>
+        s.holidayHistory?.some(
+          (h) => h.staff === n.id && h.year === year && h.thanksgivingOff,
+        ),
+      );
+      const day = Array.from({ length: p.days }, (_, d) => d).find(
+        (d) => dayDate(p, d) === `${year}-12-26`,
+      );
+      if (
+        n &&
+        day !== undefined &&
+        !s.requests.some(
+          (r) => r.period === p.id && r.staff === n.id && r.day === day,
+        )
+      )
+        s.requests.push({
+          id: uid(),
+          period: p.id,
+          staff: n.id,
+          type: "HO",
+          day,
+          end: day,
+          status: "Approved",
+          holiday: "Holiday off",
+        });
+    }
+  }
+  p.cells = {};
+  for (let day = 0; day < p.days; day++) {
+    const leave = new Map();
+    for (const r of s.requests)
+      if (
+        r.period === p.id &&
+        r.status === "Approved" &&
+        r.type !== "Swap" &&
+        r.day <= day &&
+        r.end >= day
+      )
+        leave.set(r.staff, r.type);
+    for (const [staff, code] of leave)
+      p.cells[`${staff}:${day}`] = { code, charge: false };
+    for (const [g, nurses] of groups.entries()) {
+      const group = g ? "night" : "day",
+        available = nurses.filter((n) => !leave.has(n.id));
+      const score = (n) => hours(s, n, p, Math.floor(day / 14) * 14, day);
+      const sorted = available
+        .slice()
+        .sort((a, b) => score(a) - score(b) || a.id.localeCompare(b.id));
+      const lead = sorted.find((n) => n.qualified) || sorted[0];
+      if (!lead) continue;
+      p.cells[`${lead.id}:${day}`] = {
+        code: g ? "N" : "D",
+        charge: !!lead.qualified,
+      };
+      const others = sorted.filter((n) => n.id !== lead.id);
+      if (others.length === 1)
+        p.cells[`${others[0].id}:${day}`] = {
+          code: g ? "N" : "D",
+          charge: false,
+        };
+      if (others.length >= 2) {
+        const [early, late] = day % 2 ? [others[1], others[0]] : others;
+        p.cells[`${early.id}:${day}`] = { code: g ? "n" : "d", charge: false };
+        p.cells[`${late.id}:${day}`] = {
+          code: g ? "n4" : "e4b",
+          charge: false,
+        };
+      }
+    }
+  }
+  // Use short supplementary shifts only when a nurse is still below regular hours.
+  for (const n of s.staff)
+    for (let pay = 0; pay < Math.ceil(p.days / 14); pay++) {
+      const from = pay * 14,
+        to = Math.min(p.days, from + 14);
+      for (
+        let day = from;
+        day < to && hours(s, n, p, from, to) < n.target;
+        day++
+      )
+        if (cell(p, n.id, day).code === "OFF") {
+          const remaining = n.target - hours(s, n, p, from, to);
+          p.cells[`${n.id}:${day}`] = {
+            code:
+              n.group === "night"
+                ? "n4"
+                : remaining <= 4.25
+                  ? "e4"
+                  : remaining <= 8
+                    ? "e"
+                    : "d",
+            charge: false,
+          };
+        }
+    }
+  p.status = "Draft";
+  return s;
+}
+function migratePattern(state) {
+  if (state.patternRevision === 1) return state;
+  let s = copy(state);
+  shortShiftCodes(s);
+  s.holidayHistory ??= exampleHolidayHistory(s);
+  s.patternRevision = 1;
+  const active = s.active;
+  for (const p of s.periods) {
+    const expected = {};
+    s.staff.forEach((n, i) => {
+      for (let day = 0; day < p.days; day++)
+        if ((Math.floor(i / 2) + day) % 2 === 0)
+          expected[`${n.id}:${day}`] = {
+            code: i % 2 ? "N" : "D",
+            charge: [0, 1, 6, 7].includes(i),
+          };
+    });
+    const untouched =
+      s.staff.length === 8 &&
+      Object.keys(expected).length === Object.keys(p.cells).length &&
+      Object.entries(expected).every(
+        ([key, c]) =>
+          p.cells[key]?.code === c.code && !!p.cells[key]?.charge === c.charge,
+      );
+    if (untouched) {
+      s.active = p.id;
+      s = fillRoster(s, true, true);
+    }
+  }
+  s.active = active;
+  return s;
+}
+function minimumCoverage(s, p, day, group, chargeOnly = false) {
+  const from = group === "day" ? 420 : 1140,
+    to = group === "day" ? 1170 : 1890,
+    intervals = [];
+  for (const n of s.staff) {
+    const c = cell(p, n.id, day),
+      sh = s.shifts[c.code];
+    if (
+      !sh?.hours ||
+      sh.coverage !== group ||
+      (chargeOnly && (!c.charge || !n.qualified))
+    )
+      continue;
+    const parse = (t) => {
+      const [h, m] = t.split(":").map(Number);
+      return h * 60 + m;
+    };
+    let start = sh.start ? parse(sh.start) : from,
+      end = sh.end ? parse(sh.end) : to;
+    if (group === "night" && start < 720) start += 1440;
+    while (end <= start) end += 1440;
+    start = Math.max(start, from);
+    end = Math.min(end, to);
+    if (end > start) intervals.push([start, end]);
+  }
+  const points = [...new Set([from, to, ...intervals.flat()])].sort(
+    (a, b) => a - b,
+  );
+  let min = Infinity;
+  for (let i = 1; i < points.length; i++) {
+    const mid = (points[i - 1] + points[i]) / 2;
+    min = Math.min(
+      min,
+      intervals.filter(([a, b]) => a <= mid && b > mid).length,
+    );
+  }
+  return Number.isFinite(min) ? min : 0;
 }

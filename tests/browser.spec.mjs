@@ -1,4 +1,29 @@
 import { test, expect } from "@playwright/test";
+test("Christmas time off and Thanksgiving history are visible and editable", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator('[data-cell="n1:23"]')).toHaveText("R");
+  await expect(page.locator('[data-cell="n2:23"]')).toHaveText("R");
+  await page.locator('[data-view="Requests"]').click();
+  const amelia = page
+    .locator(".holiday-table tbody tr")
+    .filter({ hasText: "Amelia Brooks" });
+  const zoe = page
+    .locator(".holiday-table tbody tr")
+    .filter({ hasText: "Zoe Parker" });
+  await expect(amelia).toContainText("Worked");
+  await expect(amelia).toContainText("Higher");
+  await expect(zoe).toContainText("Off");
+  await expect(zoe).toContainText("Normal");
+  await amelia.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.locator('select[name="off"]').selectOption("off");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(amelia).toContainText("Normal");
+  await page.locator('[data-view="Roster"]').click();
+  await page.getByRole("button", { name: "Fill schedule" }).click();
+  await expect(page.locator('[data-cell="n1:23"]')).toHaveText("R");
+});
 test("overtime is shown per pay period and a covered roster can be published", async ({
   page,
 }) => {
@@ -56,7 +81,7 @@ test("roster edits persist offline and approvals debit PTO once", async ({
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
   await page.waitForLoadState("networkidle");
-  await expect(page.locator(".shortfall strong")).toContainText("120");
+  await expect(page.locator(".shortfall strong")).toContainText("156.75");
   await page.locator('[data-cell="n1:0"]').click();
   await page.locator('select[name="code"]').selectOption("e4");
   await page.locator('input[name="charge"]').uncheck();
@@ -68,7 +93,9 @@ test("roster edits persist offline and approvals debit PTO once", async ({
   await page.getByRole("button", { name: "Submit request" }).click();
   await page.locator('[data-view="Requests"]').click();
   await page.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(page.getByText("Approved", { exact: true })).toBeVisible();
+  await expect(
+    page.locator(".request-card").filter({ hasText: "PTO" }).locator(".badge"),
+  ).toHaveText("Approved");
   await page.locator('[data-view="Team"]').click();
   await expect(page.locator(".balance").first()).toContainText("72");
   await page.evaluate(() => navigator.serviceWorker.ready);

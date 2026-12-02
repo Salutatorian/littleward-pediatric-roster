@@ -8,9 +8,44 @@ import {
   newPeriod,
   hours,
   migrateStaffing,
+  fillRoster,
 } from "../public/domain.mjs";
 test("default team contains eight nurses", () => {
   assert.equal(seed().staff.length, 8);
+});
+test("short shifts combine into continuous coverage and Christmas requests respect Thanksgiving history", () => {
+  const s = seed(),
+    p = s.periods[0],
+    v = validate(s);
+  const codes = new Set(Object.values(p.cells).map((c) => c.code));
+  for (const code of ["D", "d", "N", "n", "n4", "R"])
+    assert.ok(codes.has(code), code);
+  const christmas = 23;
+  for (const id of ["n1", "n2"])
+    assert.equal(p.cells[`${id}:${christmas}`].code, "R");
+  for (const id of ["n7", "n8"])
+    assert.equal(p.cells[`${id}:${christmas}`].code === "R", false);
+  for (const day of v.days) {
+    assert.ok(day.day >= 2);
+    assert.ok(day.night >= 2);
+    assert.ok(day.dayCharge >= 1);
+    assert.ok(day.nightCharge >= 1);
+  }
+  assert.equal(s.shifts.n.start, "19:00");
+  assert.equal(s.shifts.n4.start, "03:00");
+  const next = fillRoster(s);
+  assert.equal(next.previousSchedules.length, 1);
+});
+test("partial shift gaps and missing charge coverage are detected", () => {
+  const s = seed(),
+    p = s.periods[0];
+  p.cells = {};
+  p.cells["n1:0"] = { code: "D", charge: true };
+  p.cells["n3:0"] = { code: "d", charge: false };
+  p.cells["n5:0"] = { code: "e4b", charge: false };
+  assert.equal(validate(s).days[0].day, 2);
+  s.shifts.e4b.start = "16:00";
+  assert.equal(validate(s).days[0].day, 1);
 });
 test("two day and two night nurses with one charge per shift are assigned daily", () => {
   const s = seed(),
@@ -28,7 +63,7 @@ test("two day and two night nurses with one charge per shift are assigned daily"
   assert.equal(v.gap, 64);
   assert.equal(v.safe, true);
   assert.equal(s.settings.allowOvertime, true);
-  assert.equal(v.overtimeTotal, 120);
+  assert.equal(v.overtimeTotal, 156.75);
   assert.equal(v.unmet.length, 0);
 });
 test("overtime is calculated per pay period and can be disabled", () => {
