@@ -1,4 +1,4 @@
-# Littleward
+# Nurse Scheduler
 
 A plain sheet-style pediatric nurse scheduling PWA for nine fictional staff, matching a printed work schedule: day/night sections, black grid lines, yellow worked shifts, weekend headers and a bold split between two 14-day pay periods. Roster editing, reusable periods, time-off and shift-swap approvals, PTO balances, charge assignments, validation, CSV export, offline persistence, conflict review, and a real authenticated SQLite backend.
 

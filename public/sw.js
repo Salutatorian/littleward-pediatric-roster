@@ -1,4 +1,4 @@
-const CACHE = "littleward-sheet-v2";
+const CACHE = "scheduler-sheet-v3";
 const ASSETS = [
   "./",
   "./index.html",

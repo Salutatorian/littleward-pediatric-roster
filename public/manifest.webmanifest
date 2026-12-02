@@ -1,12 +1,12 @@
 {
   "id": "./",
-  "name": "Littleward Nurse Scheduling",
-  "short_name": "Littleward",
+  "name": "Nurse Scheduler",
+  "short_name": "Schedule",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f4f7f7",
-  "theme_color": "#163f3c",
+  "background_color": "#ffffff",
+  "theme_color": "#eeeeee",
   "icons": [
     {
       "src": "./icon-192.png",
