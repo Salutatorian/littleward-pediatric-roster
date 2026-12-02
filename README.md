@@ -4,20 +4,20 @@ A plain editable schedule sheet for eight fictional nurses. The prepared periods
 
 ## Hours and days off
 
-- **40 paid hours per seven-day workweek, 80 per 14-day pay period.** Workweeks start on the schedule's first date; the weekly columns show the date ranges.
-- A normal week contains three 12-hour shifts and one 4-hour shift: four working days and three full days off.
+- **40 regular hours minimum per seven-day workweek, plus overtime when coverage is short.** Workweeks start on the schedule's first date; the weekly columns show the date ranges.
+- The generator first allocates regular hours, then extends existing assignments only where coverage or charge gaps remain. It protects three full days off; overtime does not turn off days into extra working days.
 - Maximum three consecutive working days, including between weeks and adjacent saved periods.
 - `/` means no scheduled work: zero worked hours, no coverage, no charge assignment. Explicitly edited off days remain off when filling that period again.
 - Approved PTO hours count toward the 40 paid hours and reduce scheduled work. Other leave codes have no assumed payroll credit.
-- No automatic overtime. If leave, edits or constraints prevent a complete roster, the planner flags the problem instead of adding working days.
+- Overtime is enabled for staffing shortages. The default weekly maximum is 48 scheduled paid hours; regular hours, overtime, total hours and days off are shown separately. These limits are editable. A shortage that cannot be covered within hours and rest limits remains flagged.
 
-**The coverage target remains two day and two night nurses. Eight nurses at 40 hours provide 320 paid hours per week; four daily 12-hour positions need 336. The initial roster therefore has coverage gaps. These remain visible and block publishing. Additional staffing or changed coverage is required.** Charge gaps are also checked. The app does not claim a roster meets requirements when it does not.
+The coverage target is two day and two night nurses, with one qualified charge nurse on each shift. Eight staff at 40 regular hours cannot cover all of that demand, so the default simulations include overtime. Coverage, charge presence, weekly hours, three days off, maximum consecutive days and the default 11-hour recovery interval are checked together. Unresolved gaps block publishing. These are configurable scheduling rules, not a compliance certification.
 
 ## Use the app
 
 Select a saved schedule from the dropdown. Click a cell to edit a shift. Use Requests for time off and manager-approved swaps. Fill schedule generates a new randomized draft for the selected dates and retains the previous assignments in backup history. Simulate next 28 days opens an existing successor or creates one immediately after the current period.
 
-The roster shows W1–W4 hours and days off, plus daily coverage counts. Weekly hours, insufficient days off and long runs are validated after edits. A draft with unresolved hours, rest, coverage or charge issues cannot be published. Managers can add relief staff and edit staff details.
+Yellow marks charge nurse assignments only. Other working cells are white. The roster shows W1–W4 regular hours, overtime and days off, plus daily coverage counts. Weekly hours, insufficient days off and long runs are validated after edits. A draft with unresolved hours, rest, coverage or charge issues cannot be published. Managers can add relief staff, edit staff details and qualifications, change shift times, and add their own approved shift codes in Settings. All cell edits and charge toggles persist immediately.
 
 Christmas example requests are based on fictional Thanksgiving history: Amelia/Noah request Christmas Day off, Isla/Ethan request Christmas Eve off, and Maya/Oliver have holiday off on December 26. Edit Thanksgiving history in Requests. Changing history does not approve real requests automatically.
 
@@ -25,7 +25,7 @@ Christmas example requests are based on fictional Thanksgiving history: Amelia/N
 
 Case-sensitive original codes remain: R requested off, HO holiday off, D 07:00–19:30, d 07:00–15:30, e 11:00–19:00, e4 11:00–15:15, E4 15:00–19:15, ML maternity leave and CL compassionate leave. The conflicting lowercase e4 15:00–19:30 is retained separately as e4b; confirm its definition.
 
-N 19:00–07:30 is the configurable full night. D and N have 12.5 elapsed hours and default 30 unpaid minutes, giving 12 paid hours. The short day codes e4/E4 have 15 unpaid minutes, giving 4 paid hours. N4 19:00–23:15 has 15 unpaid minutes; n4 03:00–07:30 has 30 unpaid minutes, giving 4 paid hours each. n4 is the following morning of the night shown in the date column. Confirm night times and local break policy before operational use. Shift settings show paid hours and allow unpaid minutes to be edited.
+N is the configurable full night shift; confirm its clock times. D and N have 12.5 elapsed hours and default 30 unpaid minutes, giving 12 scheduled paid hours. The supplied short day codes e4/E4 have 15 unpaid minutes, giving 4 scheduled paid hours. No invented short-night codes are included. Night staff use the full night shift; a regular-hours top-up can use an existing daytime code only when recovery time permits. If night coverage is short, that top-up can become a full night with overtime. Confirm local break and payroll policy. Shift settings show paid hours and allow clock times and unpaid minutes to be edited.
 
 Coverage is measured across every part of each day/night window. Partial shifts can combine, but uncovered gaps remain flagged. The service does not supply meal-break relief or organization-specific compliance certification.
 
@@ -68,3 +68,5 @@ npx playwright test
 ```
 
 Tests cover weekly hours and days off across randomized schedules, consecutive-work limits, approved leave, PTO credits, zero-work off codes, charge/coverage gaps, period preservation, swaps, persistent browser edits, offline reloads, authentication, permissions and shared conflicts. Password reset, account deletion, SSO, payroll integration and organization-specific work rules require further implementation.
+
+Retired assistant-invented clocks are excluded from active shifts, dropdowns and new simulations. Earlier records are retained in backup history. Overtime figures are scheduling totals; organization-specific payroll treatment of paid leave and overtime is not implemented.

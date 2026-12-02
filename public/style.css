@@ -237,6 +237,9 @@ a:focus-visible {
   font-weight: 400;
 }
 .shift.working {
+  background: #fff;
+}
+.shift.charge-shift {
   background: #fff000;
 }
 .shift.off {
@@ -804,4 +807,16 @@ dialog p {
 .paper-grid .hours-head small {
   font-size: 0.6rem;
   margin-top: 3px;
+}
+
+.paper-grid .hours small {
+  display: block;
+  line-height: 1.2;
+}
+.paper-grid tbody td {
+  height: 38px;
+}
+.shift.charge-shift {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
 }

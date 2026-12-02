@@ -1,4 +1,60 @@
 import { test, expect } from "@playwright/test";
+test("only supplied short-shift clocks are listed and manager-defined shifts stay editable", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator('[data-view="Settings"]').click();
+  await expect(page.locator('[data-shift="n4"]')).toHaveCount(0);
+  await expect(page.locator('[data-shift="N4"]')).toHaveCount(0);
+  await page.getByRole("button", { name: "Add shift code" }).click();
+  for (const [name, value] of Object.entries({
+    code: "T4",
+    label: "Manager shift",
+    start: "09:00",
+    end: "13:00",
+    hours: "4",
+    unpaidMinutes: "0",
+  }))
+    await page.locator(`[name="${name}"]`).fill(value);
+  await page.getByRole("button", { name: "Add code", exact: true }).click();
+  await expect(page.locator('[data-shift="T4"]')).toBeVisible();
+  await page.locator('[data-view="Roster"]').click();
+  await page.locator('[data-cell="n3:0"]').click();
+  await page.locator('select[name="code"]').selectOption("T4");
+  await page.getByRole("button", { name: "Save assignment" }).click();
+  await expect(page.locator('[data-cell="n3:0"]')).toHaveText("T4");
+  await page.reload();
+  await expect(page.locator('[data-cell="n3:0"]')).toHaveText("T4");
+});
+test("yellow marks charge only and updates immediately after editing", async ({
+  page,
+}) => {
+  await page.goto("/");
+  expect(
+    await page.locator(".working:not(.charge-shift)").count(),
+  ).toBeGreaterThan(0);
+  for (const cell of await page.locator(".charge-shift").all())
+    await expect(cell).toHaveCSS("background-color", "rgb(255, 240, 0)");
+  await expect(page.locator(".working:not(.charge-shift)").first()).toHaveCSS(
+    "background-color",
+    "rgb(255, 255, 255)",
+  );
+  await page.locator('[data-cell="n1:0"]').click();
+  await page.locator('select[name="code"]').selectOption("D");
+  await page.locator('input[name="charge"]').check();
+  await page.getByRole("button", { name: "Save assignment" }).click();
+  await expect(page.locator('[data-cell="n1:0"]')).toHaveClass(/charge-shift/);
+  await page.locator('[data-cell="n1:0"]').click();
+  await page.locator('input[name="charge"]').uncheck();
+  await page.getByRole("button", { name: "Save assignment" }).click();
+  await expect(page.locator('[data-cell="n1:0"]')).not.toHaveClass(
+    /charge-shift/,
+  );
+  await page.reload();
+  await expect(page.locator('[data-cell="n1:0"]')).not.toHaveClass(
+    /charge-shift/,
+  );
+});
 test("two prepared periods are editable and next simulation preserves the earlier roster", async ({
   page,
 }) => {
@@ -49,19 +105,23 @@ test("Christmas time off and Thanksgiving history are visible and editable", asy
   await page.getByRole("button", { name: "Fill schedule" }).click();
   await expect(page.locator('[data-cell="n1:22"]')).toHaveText("R");
 });
-test("each nurse has forty hours and three days off weekly; coverage gaps block publishing", async ({
+test("forty regular hours plus overtime cover shifts while days off stay protected", async ({
   page,
 }) => {
   await page.goto("/");
-  await expect(page.locator(".nurse-name")).toHaveCount(8);
-  for (const cell of await page.locator("[data-week]").all()) {
-    await expect(cell).toContainText("40");
-    await expect(cell).toContainText("3 off");
-  }
+  const state = await page.evaluate(
+    () => JSON.parse(localStorage.getItem("lw-local")).state,
+  );
+  const { weeklyStats, validate } = await import("../public/domain.mjs");
+  for (const n of state.staff)
+    for (const w of weeklyStats(state, n)) {
+      expect(w.regularHours).toBe(40);
+      expect(w.paidHours).toBeLessThanOrEqual(48);
+      expect(w.offDays).toBe(3);
+    }
+  expect(validate(state).safe).toBe(true);
   await page.getByRole("button", { name: "Publish roster" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Roster cannot be published yet" }),
-  ).toBeVisible();
+  await expect(page.locator(".sheet-title")).toContainText("PUBLISHED");
 });
 test("saved local rosters use eight staff and new coverage without losing edits", async ({
   page,

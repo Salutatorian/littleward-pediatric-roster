@@ -1,4 +1,4 @@
-const CACHE = "scheduler-weekly-rest-v8";
+const CACHE = "scheduler-approved-clocks-v10";
 const ASSETS = [
   "./",
   "./index.html",

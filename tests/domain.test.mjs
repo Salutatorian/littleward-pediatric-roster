@@ -13,9 +13,49 @@ import {
   checkState,
   weeklyStats,
 } from "../public/domain.mjs";
+test("unapproved short-night clocks are absent from active rosters", () => {
+  const s = seed(1);
+  for (const code of ["n4", "N4", "n8", "n", "l"]) {
+    assert.equal(s.shifts[code], undefined);
+    for (const p of s.periods)
+      assert.equal(
+        Object.values(p.cells).some((c) => c.code === code),
+        false,
+      );
+  }
+  assert.equal(validate(s).safe, true);
+});
+test("overtime covers shortages without removing days off", () => {
+  for (let seedNumber = 0; seedNumber < 10; seedNumber++) {
+    const s = seed(seedNumber),
+      v = validate(s);
+    for (const n of s.staff)
+      for (const w of weeklyStats(s, n)) {
+        assert.ok(w.paidHours >= 40);
+        assert.ok(w.paidHours <= 48);
+        assert.equal(w.offDays, 3);
+        assert.ok(w.maxConsecutive <= 3);
+      }
+    assert.ok(v.overtimeTotal > 0);
+    assert.equal(v.hoursIssues.length, 0);
+    assert.equal(v.restIssues.length, 0);
+    assert.equal(v.safe, true, "seed " + seedNumber);
+  }
+});
+test("the generator does not add overtime when regular coverage is sufficient", () => {
+  let s = seed(1);
+  s.settings.day = 1;
+  s.settings.night = 1;
+  for (const n of s.staff) n.qualified = true;
+  s = fillRoster(s, false, false, 1);
+  assert.equal(validate(s).safe, true);
+  assert.equal(validate(s).overtimeTotal, 0);
+});
 test("every nurse works forty hours with three full days off each week", () => {
   for (let seedNumber = 0; seedNumber < 10; seedNumber++) {
-    const s = seed(seedNumber);
+    let s = seed(seedNumber);
+    s.settings.allowOvertime = false;
+    s = fillRoster(s, false, false, seedNumber);
     for (const n of s.staff)
       for (const w of weeklyStats(s, n)) {
         assert.equal(w.hours, 40, `${n.name} week ${w.week}`);
@@ -52,6 +92,7 @@ test("paid leave reduces the worked-hours requirement instead of adding extra wo
     status: "Pending",
   });
   s = approveRequest(s, "paid-leave", true);
+  s.settings.allowOvertime = false;
   s = fillRoster(s, false, false, 12);
   const week = weeklyStats(s, s.staff[0])[0];
   assert.equal(week.hours, 28);
@@ -129,11 +170,13 @@ test("mostly twelve-hour shifts retain Christmas requests and Thanksgiving histo
     assert.equal(p.cells[`${id}:${christmas}`].code, "R");
   for (const id of ["n7", "n8"])
     assert.equal(p.cells[`${id}:${christmas}`].code === "R", false);
-  assert.ok(v.days.some((day) => day.day < 2 || day.night < 2));
+  assert.equal(v.safe, true);
   assert.equal(v.hoursIssues.length, 0);
   assert.equal(v.restIssues.length, 0);
-  assert.equal(s.shifts.n.start, "19:00");
-  assert.equal(s.shifts.n4.start, "03:00");
+  assert.equal(s.shifts.n4, undefined);
+  assert.equal(s.shifts.N4, undefined);
+  assert.equal(s.shifts.n, undefined);
+  assert.equal(s.shifts.n8, undefined);
   const next = fillRoster(s);
   assert.equal(next.previousSchedules.length, 1);
 });
@@ -149,8 +192,10 @@ test("partial shift gaps and missing charge coverage are detected", () => {
   assert.equal(validate(s).days[0].day, 1);
 });
 test("coverage and charge shortages remain visible instead of creating overtime", () => {
-  const s = seed(),
-    v = validate(s);
+  let s = seed();
+  s.settings.allowOvertime = false;
+  s = fillRoster(s);
+  const v = validate(s);
   assert.equal(s.settings.day, 2);
   assert.equal(s.settings.night, 2);
   assert.equal(v.required, 1344);

@@ -73,6 +73,8 @@ export function seed(randomSeed = randomNumberSeed()) {
   const initial = {
     schema: 1,
     weeklyRevision: 1,
+    overtimeCoverRevision: 1,
+    clockRevision: 1,
     staffingRevision: 2,
     overtimeRevision: 1,
     patternRevision: 1,
@@ -85,7 +87,9 @@ export function seed(randomSeed = randomNumberSeed()) {
     settings: {
       day: 2,
       night: 2,
-      allowOvertime: false,
+      allowOvertime: true,
+      maxWeeklyHours: 48,
+      minRestHours: 11,
       weeklyHours: 40,
       minDaysOff: 3,
       maxConsecutive: 3,
@@ -246,7 +250,14 @@ export function validate(s) {
   for (const n of s.staff)
     for (const week of weeklyStats(s, n, p)) {
       const target = Math.min(s.settings.weeklyHours ?? 40, n.target / 2);
-      if (Math.abs(week.paidHours - target) > 0.001)
+      if (
+        week.paidHours < target - 0.001 ||
+        week.paidHours >
+          (s.settings.allowOvertime
+            ? (s.settings.maxWeeklyHours ?? 48)
+            : target) +
+            0.001
+      )
         hoursIssues.push({ staff: n.id, ...week, target });
       if (
         week.offDays < (s.settings.minDaysOff ?? 3) ||
@@ -254,27 +265,28 @@ export function validate(s) {
       )
         restIssues.push({ staff: n.id, ...week });
     }
+  for (const n of s.staff)
+    for (let day = 0; day < p.days; day++) {
+      const c = cell(p, n.id, day),
+        sh = s.shifts[c.code];
+      if (sh?.hours && !safeDutyChange(s, p, n, day, c.code))
+        restIssues.push({
+          staff: n.id,
+          day,
+          reason: "Insufficient time between shifts",
+        });
+    }
   return {
     hoursIssues,
     restIssues,
     available,
     required,
     gap: Math.max(0, required - available),
-    overtimeTotal:
-      Math.round(
-        s.staff.reduce(
-          (sum, n) =>
-            sum +
-            Array.from({ length: Math.ceil(p.days / 14) }, (_, i) =>
-              Math.max(
-                0,
-                hours(s, n, p, i * 14, Math.min(p.days, (i + 1) * 14)) -
-                  n.target,
-              ),
-            ).reduce((a, b) => a + b, 0),
-          0,
-        ) * 100,
-      ) / 100,
+    overtimeTotal: s.staff.reduce(
+      (sum, n) =>
+        sum + weeklyStats(s, n, p).reduce((a, w) => a + w.overtimeHours, 0),
+      0,
+    ),
     days,
     chargeOK,
     designated,
@@ -379,6 +391,13 @@ export function newPeriod(state, start, days, duplicate = false) {
   return s;
 }
 export function checkState(s) {
+  if (
+    s.settings?.maxWeeklyHours !== undefined &&
+    (!Number.isFinite(s.settings.maxWeeklyHours) ||
+      s.settings.maxWeeklyHours < (s.settings.weeklyHours ?? 40) ||
+      s.settings.maxWeeklyHours > 168)
+  )
+    throw Error("Invalid overtime limit");
   if (
     s.settings?.weeklyHours !== undefined &&
     (!Number.isFinite(s.settings.weeklyHours) ||
@@ -517,32 +536,15 @@ export function checkState(s) {
 }
 
 function shortShiftCodes(s) {
-  s.shifts.e4.unpaidMinutes = 15;
-  s.shifts.E4.unpaidMinutes = 15;
-  s.shifts.N4 ??= {
-    label: "Night start",
-    start: "19:00",
-    end: "23:15",
-    hours: 4.25,
-    unpaidMinutes: 15,
-    coverage: "night",
-  };
+  for (const code of ["n4", "N4", "n8", "n", "l"])
+    if (s.shifts[code] && !s.shifts[code].userDefined) {
+      s.retiredShifts = { ...(s.retiredShifts || {}), [code]: s.shifts[code] };
+      delete s.shifts[code];
+    }
   for (const code of ["d", "e", "e4", "E4", "e4b"])
     if (s.shifts[code]) s.shifts[code].coverage ??= "day";
-  s.shifts.n ??= {
-    label: "Short night",
-    start: "19:00",
-    end: "03:30",
-    hours: 8.5,
-    coverage: "night",
-  };
-  s.shifts.n4 ??= {
-    label: "Night end (following morning)",
-    start: "03:00",
-    end: "07:30",
-    hours: 4.5,
-    coverage: "night",
-  };
+  s.shifts.e4.unpaidMinutes ??= 15;
+  s.shifts.E4.unpaidMinutes ??= 15;
 }
 function exampleHolidayHistory(s) {
   const year = +period(s).start.slice(0, 4);
@@ -562,6 +564,7 @@ export function fillRoster(
   saveSnapshot = true,
   demoHolidays = false,
   randomSeed = randomNumberSeed(),
+  retry = 0,
 ) {
   const s = copy(state),
     p = period(s);
@@ -632,10 +635,40 @@ export function fillRoster(
     }
   }
   const locked = Object.entries(p.cells).filter(
-    ([, c]) => c.locked && !s.shifts[c.code]?.hours,
+    ([, c]) => c.locked && s.shifts[c.code] && !s.shifts[c.code].hours,
   );
   assignWeeklyRoster(s, p, locked, groups, random);
+  coverShortagesWithOvertime(s, p);
   p.status = "Draft";
+  if (s.settings.allowOvertime && retry < 8) {
+    const v = validate(s);
+    if (!v.safe && !v.hoursIssues.length && !v.restIssues.length) {
+      const next = fillRoster(
+          s,
+          false,
+          false,
+          (randomSeed + 0x9e3779b9) >>> 0,
+          retry + 1,
+        ),
+        other = validate(next);
+      const score = (x) =>
+        x.days.reduce(
+          (sum, d) =>
+            sum +
+            Math.max(0, s.settings.day - d.day) +
+            Math.max(0, s.settings.night - d.night) +
+            Math.max(0, s.settings.charge - d.dayCharge) +
+            Math.max(0, s.settings.charge - d.nightCharge),
+          0,
+        );
+      if (
+        other.safe ||
+        score(other) < score(v) ||
+        (score(other) === score(v) && other.overtimeTotal < v.overtimeTotal)
+      )
+        return next;
+    }
+  }
   return s;
 }
 function migratePattern(state) {
@@ -859,6 +892,19 @@ export function weeklyStats(s, n, p = period(s)) {
       longShifts,
       shortShifts,
       maxConsecutive,
+      regularHours: Math.min(
+        Math.min(s.settings.weeklyHours ?? 40, n.target / 2),
+        hours(s, n, p, from, to) + leaveCredits(s, p, n, from, to),
+      ),
+      overtimeHours: Math.max(
+        0,
+        Math.round(
+          (hours(s, n, p, from, to) +
+            leaveCredits(s, p, n, from, to) -
+            Math.min(s.settings.weeklyHours ?? 40, n.target / 2)) *
+            100,
+        ) / 100,
+      ),
     };
   });
 }
@@ -888,7 +934,7 @@ function weekPatterns(s, p, n, from, len, group, random) {
       (d) => !p.cells[`${n.id}:${from + d}`],
     ),
     long = group === "night" ? "N" : "D",
-    shorts = group === "night" ? ["N4", "n4"] : ["e4", "E4"];
+    shorts = ["e4", "e4b"];
   const cap = Math.max(
       0,
       (Math.min(s.settings.weeklyHours ?? 40, n.target / 2) * len) / 7 -
@@ -908,10 +954,21 @@ function weekPatterns(s, p, n, from, len, group, random) {
   const prior = priorWorkStreak(s, p, n, from),
     maxRun = s.settings.maxConsecutive ?? 3;
   const valid = (codes) => {
-    let run = prior;
-    for (const code of codes) {
+    let run = prior,
+      last = previousDuty(s, p, n, from);
+    for (let i = 0; i < codes.length; i++) {
+      const code = codes[i];
       run = code ? run + 1 : 0;
       if (run > maxRun) return false;
+      if (code) {
+        const sh = s.shifts[code],
+          [a, b] = shiftInterval(s, code, sh.coverage || group),
+          start = a + (from + i) * 1440,
+          end = b + (from + i) * 1440;
+        if (last && start - last[1] < (s.settings.minRestHours ?? 11) * 60)
+          return false;
+        last = [start, end];
+      }
     }
     return true;
   };
@@ -940,7 +997,7 @@ function weekPatterns(s, p, n, from, len, group, random) {
 function planWeek(s, p, nurses, from, len, group, random) {
   const fromTime = group === "night" ? 1140 : 420,
     toTime = group === "night" ? 1890 : 1170,
-    codes = group === "night" ? ["N", "N4", "n4"] : ["D", "e4", "E4"];
+    codes = group === "night" ? ["N"] : ["D", "e4", "e4b"];
   const points = [
       ...new Set([
         fromTime,
@@ -972,7 +1029,7 @@ function planWeek(s, p, nurses, from, len, group, random) {
         ...pattern,
         mask: segments.map((seg) => {
           const code = pattern.codes[seg.day];
-          if (!code) return 0;
+          if (!code || s.shifts[code]?.coverage !== group) return 0;
           const [a, b] = shiftInterval(s, code, group);
           return a <= seg.mid && b > seg.mid ? 1 : 0;
         }),
@@ -993,16 +1050,30 @@ function planWeek(s, p, nurses, from, len, group, random) {
               3 * Math.max(0, s.settings.charge - charge[i]) +
               0.15 * Math.max(0, coverage[i] - s.settings[group]));
         }
+        for (let day = 0; day < len; day++) {
+          const active =
+              previous.plans.filter((plan) => plan.codes[day]).length +
+              (pattern.codes[day] ? 1 : 0),
+            qualified =
+              previous.plans.filter((plan) => plan.qualified && plan.codes[day])
+                .length + (n.qualified && pattern.codes[day] ? 1 : 0);
+          score +=
+            1000 * Math.max(0, s.settings[group] - active) +
+            500 * Math.max(0, s.settings.charge - qualified);
+        }
         candidates.push({
           coverage,
           charge,
-          plans: [...previous.plans, { staff: n.id, codes: pattern.codes }],
+          plans: [
+            ...previous.plans,
+            { staff: n.id, codes: pattern.codes, qualified: n.qualified },
+          ],
           score,
           rank: previous.rank || pattern.rank,
         });
       }
     candidates.sort((a, b) => a.score - b.score || a.rank - b.rank);
-    beam = candidates.slice(0, 24);
+    beam = candidates.slice(0, 48);
   }
   for (const plan of beam[0]?.plans || [])
     for (let d = 0; d < len; d++)
@@ -1043,7 +1114,7 @@ function assignWeeklyRoster(s, p, locked, groups, random) {
   p.weeklyRevision = 1;
 }
 function enforceWeeklyPolicy(state) {
-  if (state.weeklyRevision === 1) return state;
+  if (state.weeklyRevision === 1) return enableCoverageOvertime(state);
   let s = copy(state),
     active = s.active;
   s.weeklyRevision = 1;
@@ -1060,6 +1131,261 @@ function enforceWeeklyPolicy(state) {
     .sort((a, b) => a.start.localeCompare(b.start))
     .map((p) => p.id);
   for (const id of ids) {
+    s.active = id;
+    s = fillRoster(
+      s,
+      true,
+      false,
+      s.periods.find((p) => p.id === id).randomSeed ?? randomNumberSeed(),
+    );
+  }
+  s.active = active;
+  return enableCoverageOvertime(s);
+}
+
+function setDayCharge(s, p, day, group) {
+  const on = s.staff.filter(
+    (n) =>
+      s.shifts[cell(p, n.id, day).code]?.coverage === group &&
+      s.shifts[cell(p, n.id, day).code]?.hours,
+  );
+  for (const n of on) p.cells[`${n.id}:${day}`].charge = false;
+  const qualified = on.filter((n) => n.qualified),
+    lead = qualified.find(
+      (n) => cell(p, n.id, day).code === (group === "night" ? "N" : "D"),
+    );
+  if (lead) p.cells[`${lead.id}:${day}`].charge = true;
+  else for (const n of qualified) p.cells[`${n.id}:${day}`].charge = true;
+}
+function shortageCost(s, p, day, group) {
+  const from = group === "night" ? 1140 : 420,
+    to = group === "night" ? 1890 : 1170,
+    on = s.staff
+      .map((n) => ({ n, c: cell(p, n.id, day) }))
+      .filter(
+        ({ c }) =>
+          s.shifts[c.code]?.coverage === group && s.shifts[c.code]?.hours,
+      );
+  const intervals = on.map(({ n, c }) => ({
+      n,
+      c,
+      t: shiftInterval(s, c.code, group),
+    })),
+    points = [
+      ...new Set([
+        from,
+        to,
+        ...intervals.flatMap((x) => x.t).filter((t) => t > from && t < to),
+      ]),
+    ].sort((a, b) => a - b);
+  let cost = 0;
+  for (let i = 1; i < points.length; i++) {
+    const mid = (points[i - 1] + points[i]) / 2,
+      present = intervals.filter((x) => x.t[0] <= mid && x.t[1] > mid);
+    cost +=
+      (points[i] - points[i - 1]) *
+      (10 * Math.max(0, s.settings[group] - present.length) +
+        3 *
+          Math.max(
+            0,
+            s.settings.charge -
+              present.filter((x) => x.n.qualified && x.c.charge).length,
+          ));
+  }
+  return cost;
+}
+function coverShortagesWithOvertime(s, p) {
+  if (!s.settings.allowOvertime) return;
+  const upgrades = {
+    e4: ["d", "D"],
+    E4: ["D"],
+    e4b: ["D"],
+    d: ["D"],
+  };
+  for (let pass = 0; pass < 2; pass++)
+    for (let day = 0; day < p.days; day++)
+      for (const group of ["day", "night"]) {
+        setDayCharge(s, p, day, group);
+        for (let step = 0; step < 12; step++) {
+          const before = shortageCost(s, p, day, group);
+          if (!before) break;
+          let best = null;
+          for (const n of s.staff) {
+            const current = cell(p, n.id, day);
+            if (
+              s.shifts[current.code]?.coverage !== group &&
+              !(
+                group === "night" &&
+                n.group === "night" &&
+                ["e4", "e4b", "E4", "d", "e"].includes(current.code)
+              )
+            )
+              continue;
+            const week = weeklyStats(s, n, p)[Math.floor(day / 7)],
+              oldInterval = shiftInterval(s, current.code, group),
+              oldCode = current.code;
+            for (const code of group === "night" &&
+            s.shifts[oldCode]?.coverage === "day"
+              ? ["N"]
+              : upgrades[oldCode] || []) {
+              if (!s.shifts[code] || !safeDutyChange(s, p, n, day, code))
+                continue;
+              const extra = paidHours(s, code) - paidHours(s, oldCode);
+              if (
+                extra <= 0 ||
+                week.paidHours + extra >
+                  (s.settings.maxWeeklyHours ?? 48) + 0.001
+              )
+                continue;
+              const nextInterval = shiftInterval(s, code, group);
+              if (
+                s.shifts[oldCode].coverage === group &&
+                (nextInterval[0] > oldInterval[0] ||
+                  nextInterval[1] < oldInterval[1])
+              )
+                continue;
+              const charges = s.staff.map((staff) => [
+                staff.id,
+                cell(p, staff.id, day).charge,
+              ]);
+              current.code = code;
+              setDayCharge(s, p, day, group);
+              const gain = before - shortageCost(s, p, day, group);
+              current.code = oldCode;
+              for (const [id, charge] of charges)
+                if (p.cells[`${id}:${day}`])
+                  p.cells[`${id}:${day}`].charge = charge;
+              const merit = gain / extra,
+                fairness = Math.max(0, week.paidHours - 40) + extra;
+              if (
+                gain > 0 &&
+                (!best ||
+                  merit > best.merit + 0.001 ||
+                  (Math.abs(merit - best.merit) < 0.001 &&
+                    fairness < best.fairness))
+              )
+                best = { n, code, merit, fairness };
+            }
+          }
+          if (!best) break;
+          p.cells[`${best.n.id}:${day}`].code = best.code;
+          setDayCharge(s, p, day, group);
+        }
+      }
+}
+function enableCoverageOvertime(state) {
+  if (state.overtimeCoverRevision === 1) return retireUnapprovedClocks(state);
+  let s = copy(state),
+    active = s.active;
+  s.overtimeCoverRevision = 1;
+  Object.assign(s.settings, { allowOvertime: true, maxWeeklyHours: 48 });
+  shortShiftCodes(s);
+  for (const id of s.periods
+    .filter((p) => p.start >= "2026-12-03")
+    .sort((a, b) => a.start.localeCompare(b.start))
+    .map((p) => p.id)) {
+    s.active = id;
+    s = fillRoster(
+      s,
+      true,
+      false,
+      s.periods.find((p) => p.id === id).randomSeed ?? randomNumberSeed(),
+    );
+  }
+  s.active = active;
+  return retireUnapprovedClocks(s);
+}
+
+function previousDuty(s, p, n, day) {
+  for (let d = day - 1; d >= 0; d--) {
+    const c = cell(p, n.id, d),
+      sh = s.shifts[c.code];
+    if (sh?.hours && sh.start && sh.end) {
+      const [a, b] = shiftInterval(s, c.code, sh.coverage || n.group || "day");
+      return [a + d * 1440, b + d * 1440];
+    }
+  }
+  const old = s.periods.find(
+    (old) => old.id !== p.id && dayDate(old, old.days) === p.start,
+  );
+  if (old)
+    for (let d = old.days - 1; d >= 0; d--) {
+      const c = cell(old, n.id, d),
+        sh = s.shifts[c.code];
+      if (sh?.hours && sh.start && sh.end) {
+        const [a, b] = shiftInterval(
+          s,
+          c.code,
+          sh.coverage || n.group || "day",
+        );
+        return [a + (d - old.days) * 1440, b + (d - old.days) * 1440];
+      }
+    }
+  return null;
+}
+function safeDutyChange(s, p, n, day, code) {
+  if (!s.shifts[code]?.start || !s.shifts[code]?.end) return false;
+  const sh = s.shifts[code],
+    time = shiftInterval(s, code, sh.coverage || n.group || "day"),
+    start = time[0] + day * 1440,
+    end = time[1] + day * 1440,
+    min = (s.settings.minRestHours ?? 11) * 60,
+    prior = previousDuty(s, p, n, day);
+  if (prior && start - prior[1] < min) return false;
+  for (let d = day + 1; d < p.days; d++) {
+    const c = cell(p, n.id, d),
+      next = s.shifts[c.code];
+    if (next?.hours) {
+      if (!next.start || !next.end) return false;
+      const [a] = shiftInterval(s, c.code, next.coverage || n.group || "day");
+      return a + d * 1440 - end >= min;
+    }
+  }
+  const future = s.periods.find(
+    (next) => next.id !== p.id && next.start === dayDate(p, p.days),
+  );
+  if (future)
+    for (let d = 0; d < future.days; d++) {
+      const c = cell(future, n.id, d),
+        next = s.shifts[c.code];
+      if (next?.hours) {
+        if (!next.start || !next.end) return false;
+        const [a] = shiftInterval(s, c.code, next.coverage || n.group || "day");
+        return a + (p.days + d) * 1440 - end >= min;
+      }
+    }
+  return true;
+}
+function retireUnapprovedClocks(state) {
+  if (state.clockRevision === 1) return state;
+  let s = copy(state),
+    active = s.active;
+  s.clockRevision = 1;
+  s.settings.minRestHours ??= 11;
+  shortShiftCodes(s);
+  s.archivedRequests = [
+    ...(s.archivedRequests || []),
+    ...s.requests.filter(
+      (r) =>
+        r.type === "Swap" &&
+        r.expected?.some((code) => ["n4", "N4", "n8", "n", "l"].includes(code)),
+    ),
+  ];
+  s.requests = s.requests.filter(
+    (r) =>
+      !(
+        r.type === "Swap" &&
+        r.expected?.some((code) => ["n4", "N4", "n8", "n", "l"].includes(code))
+      ),
+  );
+  for (const id of s.periods
+    .filter(
+      (p) =>
+        p.start >= "2026-12-03" ||
+        Object.values(p.cells).some((c) => !s.shifts[c.code]),
+    )
+    .sort((a, b) => a.start.localeCompare(b.start))
+    .map((p) => p.id)) {
     s.active = id;
     s = fillRoster(
       s,
