@@ -2,6 +2,16 @@
 
 A plain editable schedule sheet for eight fictional nurses. The prepared periods are December 6, 2026–January 2, 2027 and January 3–30, 2027.
 
+## Download
+
+- [Windows 11 (Intel/AMD)](https://github.com/Salutatorian/littleward-pediatric-roster/releases/latest/download/Scheduler-windows-x64.zip)
+- [Mac with Apple Silicon](https://github.com/Salutatorian/littleward-pediatric-roster/releases/latest/download/Scheduler-macos-arm64.zip)
+- [Intel Mac](https://github.com/Salutatorian/littleward-pediatric-roster/releases/latest/download/Scheduler-macos-x64.zip)
+
+Extract the whole download. On Windows open Start-Scheduler.cmd; on Mac open Start-Scheduler.command. The included runtime means no separate Node installation is needed. A browser opens automatically. Keep the server window open. Create your manager account on first launch, then add nurse logins. Downloads are portable folders, not MSI/DMG installers. The launcher is unsigned and your operating system may ask you to approve it. Mac requires macOS 13.5 or newer. See [release instructions](ReleaseNotes.md).
+
+Each folder saves schedules and accounts in data/. Keep that directory when replacing app files. Downloads start with fictional examples and no accounts. The [online frontend](https://salutatorian.github.io/littleward-pediatric-roster/) stores changes on each device; it does not run the shared team server.
+
 ## Hours and days off
 
 - **40 regular hours minimum per seven-day workweek, plus overtime when coverage is short.** Workweeks run Sunday–Saturday; each 28-day period begins on Sunday and the weekly columns show their date ranges.
@@ -31,7 +41,7 @@ Coverage is measured across every part of each day/night window. Partial shifts 
 
 ## Start on Windows 11
 
-1. Install Node.js 24 LTS.
+1. For a source checkout, install Node.js 24 LTS. Release downloads already include it.
 2. Double-click Start-Scheduler.cmd, then open http://localhost:4173. On first launch create your manager account in the browser with a password of at least 12 characters.
 3. Sign in to the local team server to share the board. Nurses on the same network use this computer's local network address on port 4173 and their own nurse login. Windows may require allowing Node on your private network. Keep the computer and server running.
 4. The manager account dialog can create nurse logins linked to staff. Nurses can read schedules and submit their own requests. Managers edit and approve.
@@ -65,6 +75,8 @@ git push origin main
 ```
 
 ## Checks
+
+Tagged releases build and test Windows x64, Mac Apple Silicon and Mac Intel downloads on their native operating systems. The packaged runtime is downloaded from Node.js and checked against pinned SHA-256 hashes. Each ZIP includes Node's license and runtime provenance, and has a separate ZIP checksum file. Native checks extract each package and verify setup, login and roster access. Browser checks must also pass before a release publishes. To build a portable package locally, use Python 3.12: `python tools/package.py windows-x64` (or macos-arm64/macos-x64).
 
 ```powershell
 npm ci
