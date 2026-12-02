@@ -13,9 +13,7 @@ test("roster edits persist offline and approvals debit PTO once", async ({
   await page.locator('input[name="charge"]').uncheck();
   await page.getByRole("button", { name: "Save assignment" }).click();
   await expect(page.locator('[data-cell="n1:0"]')).toHaveText("e4");
-  await page
-    .getByRole("button", { name: "Request time off or a swap" })
-    .click();
+  await page.getByRole("button", { name: "Time off / swap request" }).click();
   await page.locator('select[name="type"]').selectOption("PTO");
   await page.locator('input[name="hours"]').fill("8");
   await page.getByRole("button", { name: "Submit request" }).click();
@@ -75,15 +73,15 @@ test("second pay period edits have independent dates and hours", async ({
   page,
 }) => {
   await page.goto("/");
-  await page.locator("#paywindow").selectOption("1");
+
   await expect(page.locator('[data-cell="n1:14"]')).toBeVisible();
-  await expect(page.locator('[data-cell="n1:0"]')).toHaveCount(0);
+  await expect(page.locator('[data-cell="n1:0"]')).toBeVisible();
   await page.locator('[data-cell="n1:14"]').click();
   await page.locator('select[name="code"]').selectOption("OFF");
   await page.locator('input[name="charge"]').uncheck();
   await page.getByRole("button", { name: "Save assignment" }).click();
-  await expect(page.locator('[data-cell="n1:14"]')).toHaveText("·");
-  await page.locator("#paywindow").selectOption("0");
+  await expect(page.locator('[data-cell="n1:14"]')).toHaveText("/");
+
   await expect(page.locator('[data-cell="n1:0"]')).toContainText("D");
 });
 test("shared mode queues offline changes and requires explicit conflict resolution", async ({

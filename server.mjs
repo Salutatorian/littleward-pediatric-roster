@@ -249,6 +249,7 @@ http
           ".css": "text/css",
           ".webmanifest": "application/manifest+json",
           ".svg": "image/svg+xml",
+          ".png": "image/png",
         };
         res.writeHead(200, {
           "Content-Type": types[extname(file)] || "application/octet-stream",

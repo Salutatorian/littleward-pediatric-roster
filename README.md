@@ -1,6 +1,6 @@
 # Littleward
 
-A pediatric nurse scheduling PWA for nine fictional staff. Roster editing, reusable periods, time-off and shift-swap approvals, PTO balances, charge assignments, validation, CSV export, offline persistence, conflict review, and a real authenticated SQLite backend.
+A plain sheet-style pediatric nurse scheduling PWA for nine fictional staff, matching a printed work schedule: day/night sections, black grid lines, yellow worked shifts, weekend headers and a bold split between two 14-day pay periods. Roster editing, reusable periods, time-off and shift-swap approvals, PTO balances, charge assignments, validation, CSV export, offline persistence, conflict review, and a real authenticated SQLite backend.
 
 ## Start on Windows 11
 
@@ -24,7 +24,7 @@ No npm install is needed to run the app: the server uses Node's built-in HTTP, c
 ## Staffing assumptions
 
 - Default: 28-day schedule split into two 14-day pay periods, nine nurses, 80 worked hours each per pay period (160 per schedule), four full day positions and four full night positions daily.
-- **2,688 required hours vs 1,440 available: 1,248 hours short**, using the requested 12-hour planning assumption. More staff, shorter coverage, or changed requirements are necessary. Each 14-day pay period has its own 80-hour validation; total 160 alone cannot hide an imbalance between pay periods. Period length is configurable.
+- **2,688 required hours vs 1,440 available: 1,248 hours short**, using the requested 12-hour planning assumption. More staff, shorter coverage, or changed requirements are necessary. The sheet shows all 28 days together, with PP1 and PP2 hours columns and a landscape print layout. Each 14-day pay period has its own 80-hour validation; total 160 alone cannot hide an imbalance between pay periods. Period length is configurable.
 - Confirmed by the user: **one charge nurse on every shift**. Rules remain configurable.
 - Exact case-sensitive codes: R, HO, D 07:00–19:30, d 07:00–15:30, e 11:00–19:00, e4 11:00–15:15, E4 15:00–19:15, ML, CL.
 - **e4b 15:00–19:30** preserves the conflicting second lowercase e4 definition. It is labeled for confirmation.
@@ -65,7 +65,7 @@ gh repo create YOUR-REPO --public --source . --remote origin --push
 gh api --method POST repos/YOUR-USER/YOUR-REPO/pages -f build_type=workflow
 ```
 
-Later updates: commit and push to main. The service worker checks for new app files online. A new worker waits for existing windows to close before activation, preserving local data. App updates do not replace saved rosters. Offline install requires visiting once online. Chrome/Edge can install through the browser menu; the app also shows Install when the browser offers it. SVG manifest icons are supplied; some platforms may require raster icons for their install UI.
+Later updates: commit and push to main. The service worker checks for new app files online. A new worker waits for existing windows to close before activation, preserving local data. App updates do not replace saved rosters. Offline install requires visiting once online. Chrome/Edge can install through the browser menu; the app also shows Install when the browser offers it. 192px and 512px PNG manifest icons are supplied.
 
 ## Verification
 

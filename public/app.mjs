@@ -81,6 +81,10 @@ async function api(path, options = {}) {
     ...options,
     headers: { "Content-Type": "application/json" },
   });
+  if (!r.headers.get("content-type")?.includes("application/json"))
+    throw Error(
+      "This hosted copy works locally on your device. Shared sign-in requires the included Node server.",
+    );
   const data = await r.json();
   if (!r.ok) {
     const e = Error(data.error || "Request failed");
@@ -199,7 +203,7 @@ function render() {
     v = validate(s),
     pending = s.requests.filter((r) => r.status === "Pending").length;
   $("#app").innerHTML =
-    `<aside><a class="brand" href="#"><span class="brand-icon">✚</span> littleward<span class="brand-sub">CARE FOR THE TEAM.</span></a><div class="unit"><span class="unit-mark">P</span><div>Pediatric unit<small>Staff workspace</small></div></div><span class="nav-label">WORKSPACE</span><nav>${["Overview", "Roster", "Requests", "Team", "History", "Settings"].map((x, i) => `<button data-view="${x}" class="${view === x ? "active" : ""}"><span class="nav-icon">${["◫", "▦", "⇄", "♧", "◷", "⚙"][i]}</span>${x}${x === "Requests" && pending ? `<b>${pending}</b>` : ""}</button>`).join("")}</nav><div class="side-bottom"><div class="side-note"><span>Made for the people<br>who care for little ones.</span><div class="tiny-shapes">✳ ◡ ✧</div></div><div class="profile"><span class="avatar">${user ? "TM" : "NM"}</span><div>${esc(user?.name || "Nurse manager")}<small>${mode === "local" ? "Device-only workspace" : esc(user?.role || "Sign-in required")}</small></div></div></div></aside><main><header><div><span class="breadcrumb">Workspace / Pediatrics</span><h1>${view === "Roster" ? "A little order. A lot of care." : { Overview: "Your team, at a glance.", Requests: "Make room for life.", Team: "The people behind the care.", History: "Every change, accounted for.", Settings: "Your unit. Your rules." }[view]}</h1><p class="subtitle">${view === "Roster" ? "Build a balanced roster. Keep your team in rhythm." : "A calmer place to manage your pediatric team."}</p></div><div class="header-actions"><span class="connection ${!navigator.onLine ? "offline" : ""}">${!navigator.onLine ? "Offline · saved here" : mode === "local" ? "Saved on this device" : cache.dirty ? "Changes awaiting sync" : user ? "Shared workspace" : "Shared · sign in"}</span><button id="account">${user ? "Account" : "Connect team"}</button><button id="install" ${installPrompt ? "" : "hidden"}>Install app</button></div></header><div class="privacy-line">Fictional staff · Scheduling only · Keep patient information out of this workspace</div>${mode === "shared" && !user ? '<div class="notice">Shared access requires sign-in. Cached schedules may be viewed offline; pending changes sync after you sign in again.</div>' : ""}<section class="stats"><article><span>TEAM CAPACITY</span><strong>${v.available}<small> hrs</small></strong><p>${s.staff.length} nurses · target hours across ${Math.ceil(p.days / 14)} pay periods</p></article><article><span>REQUIRED COVERAGE</span><strong>${v.required}<small> hrs</small></strong><p>${s.settings.day} day + ${s.settings.night} night · ${p.days} days · ${s.settings.planningHours}h planning shifts</p></article><article class="shortfall"><span>STAFFING GAP</span><strong>${v.gap}<small> hrs</small></strong><p>${v.gap ? "Additional staffing or changed requirements needed" : "Capacity meets the planning requirement"}</p></article><article><span>CHARGE COVERAGE</span><strong>${v.days.filter((d) => d.dayCharge >= s.settings.charge && d.nightCharge >= s.settings.charge).length}<small> / ${p.days} days</small></strong><p>${s.settings.charge} per ${s.settings.chargeScope === "shift" ? "shift · days and nights" : "period"}</p></article></section><div class="notice"><span class="notice-icon">!</span><div><strong>${v.gap ? "This roster needs more hands." : "Review actual coverage before publishing."}</strong> ${v.gap ? `${s.staff.length} nurses at target hours cannot cover ${s.settings.day + s.settings.night} daily positions across this period. The planner will not fabricate coverage.` : "Partial shifts are not counted as full-shift coverage."} <span>Shift durations use elapsed hours; configure unpaid breaks in Settings.</span></div><button id="review">Review rules</button></div><div id="content">${view === "Roster" ? roster(p, v) : view === "Requests" ? requests() : view === "Team" ? team() : view === "Settings" ? settings() : view === "History" ? history() : overview(p, v)}</div><footer><span>littleward / Pediatrics</span><span>${p.status} · ${fmt(date(p, 0))}–${fmt(date(p, p.days - 1))}, ${date(p, 0).getUTCFullYear()}</span></footer></main>`;
+    `<main><div class="app-bar"><strong>Littleward — Pediatric schedule</strong><div class="header-actions"><span class="connection">${!navigator.onLine ? "Offline · saved here" : mode === "local" ? "Saved on this device" : cache.dirty ? "Changes awaiting sync" : user ? "Shared workspace" : "Shared · sign in"}</span><button id="account">${user ? "Account" : "Connect team"}</button><button id="install" ${installPrompt ? "" : "hidden"}>Install app</button></div></div><nav class="sheet-nav">${["Roster", "Requests", "Team", "History", "Settings"].map((x) => `<button data-view="${x}" class="${view === x ? "active" : ""}">${x}${x === "Requests" && pending ? " (" + pending + ")" : ""}</button>`).join("")}</nav><div class="staffing-warning"><strong>STAFFING WARNING:</strong> ${s.staff.length} staff × target hours = ${v.available} hours available; ${v.required} required (${s.settings.day} day + ${s.settings.night} night positions daily). <span class="shortfall"><strong>${v.gap}</strong> hours short.</span> ${s.settings.charge} charge nurse per ${s.settings.chargeScope}. <button id="review">Review rules</button></div>${mode === "shared" && !user ? '<p class="notice">Sign in to sync shared changes. Cached schedules are available offline.</p>' : ""}<div id="content">${view === "Roster" ? roster(p, v) : view === "Requests" ? requests() : view === "Team" ? team() : view === "History" ? history() : view === "Overview" ? overview(p, v) : settings()}</div><footer>Fictional staff only. Do not enter patient information. · ${mode === "local" ? "Device-local roster" : "Shared roster"} · ${p.status}</footer></main>`;
   document.querySelectorAll("[data-view]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -214,66 +218,79 @@ function render() {
   $("#account").onclick = account;
   $("#install").onclick = () => installPrompt?.prompt();
   bind();
+  if ($("#print")) $("#print").onclick = () => window.print();
 }
 function roster(p, v) {
-  const from = Math.min(payWindow * 14, p.days - 1),
-    indices = Array.from(
-      { length: Math.min(14, p.days - from) },
-      (_, i) => from + i,
-    );
-  const visible = s.staff.filter(
-    (n) =>
-      n.name.toLowerCase().includes(search.toLowerCase()) &&
-      (filter === "All" ||
-        (filter === "Charge" && n.qualified) ||
-        (filter === "Hours" &&
-          hours(s, n, p, from, Math.min(p.days, from + 14)) !== n.target)),
-  );
-  return `<section class="panel"><div class="panel-heading"><div><span class="eyebrow">THE ROSTER</span><h2>${fmt(date(p, 0))} – ${fmt(date(p, p.days - 1))}<span class="badge">${p.status}</span></h2></div><div class="actions"><select id="period" aria-label="Scheduling period">${options(
-    s.periods.map((p) => [p.id, `${p.start} · ${p.days} days`]),
-    s.active,
-  )}</select><button id="newperiod">New period</button><button id="csv">Export CSV</button><button id="publish" class="primary" ${manager() ? "" : "disabled"}>Publish roster</button></div></div><div class="toolbar"><select id="paywindow" aria-label="Pay period">${options(
-    Array.from({ length: Math.ceil(p.days / 14) }, (_, i) => [
-      String(i),
-      `Pay period ${i + 1} · ${fmt(date(p, i * 14))}–${fmt(date(p, Math.min(p.days - 1, i * 14 + 13)))}`,
-    ]),
-    String(payWindow),
-  )}</select><div class="tabs">${["All", "Charge", "Hours"].map((x) => `<button data-filter="${x}" class="${filter === x ? "selected" : ""}">${x === "All" ? "All nurses" : x === "Charge" ? "Charge qualified" : "Hours to review"}</button>`).join("")}</div><input id="search" aria-label="Find a nurse" placeholder="Find a nurse…" value="${esc(search)}"><span class="hint">Select a shift to edit · ★ charge</span></div><div class="table-scroll"><table class="roster"><thead><tr><th class="staff-col">TEAM MEMBER <span>${s.staff.length}</span></th>${indices.map((d) => `<th class="${[0, 6].includes(date(p, d).getUTCDay()) ? "weekend" : ""}"><small>${fmt(date(p, d), { weekday: "short" })}</small>${date(p, d).getUTCDate()}</th>`).join("")}<th>HOURS</th></tr></thead><tbody>${visible
-    .map(
-      (n, i) =>
-        `<tr><th><div class="person"><span class="avatar color${i % 4}">${n.name
-          .split(" ")
-          .map((x) => x[0])
-          .join(
-            "",
-          )}</span><div>${esc(n.name)}<small>${n.qualified ? "Charge qualified" : "Registered nurse"}</small></div></div></th>${indices
-          .map((d) => {
-            const c = cell(p, n.id, d);
-            return `<td><button class="shift ${c.code === "D" ? "day" : c.code === "N" ? "night" : s.shifts[c.code].hours ? "partial" : c.code === "OFF" ? "off" : "leave"}" data-cell="${n.id}:${d}" aria-label="${esc(n.name)}, ${fmt(date(p, d))}, ${c.code}${c.charge ? ", charge" : ""}" ${manager() ? "" : "disabled"}>${c.code === "OFF" ? "·" : esc(c.code)}${c.charge ? "<sup>★</sup>" : ""}</button></td>`;
-          })
-          .join(
-            "",
-          )}<td class="hours ${hours(s, n, p, from, Math.min(p.days, from + 14)) !== n.target ? "warn" : ""}"><strong>${hours(s, n, p, from, Math.min(p.days, from + 14))}</strong><small>/ ${n.target}</small></td></tr>`,
-    )
-    .join("")}</tbody><tfoot>${[
-    ["DAY COVERAGE", "day", s.settings.day],
-    ["NIGHT COVERAGE", "night", s.settings.night],
-    ["CHARGE · DAY / NIGHT", "charge", s.settings.charge],
+  const indices = Array.from({ length: p.days }, (_, i) => i),
+    payCount = Math.ceil(p.days / 14),
+    visible = s.staff.filter((n) =>
+      n.name.toLowerCase().includes(search.toLowerCase()),
+    ),
+    group = (n) =>
+      n.group ||
+      (Object.entries(p.cells).filter(
+        ([key, c]) =>
+          key.startsWith(n.id + ":") && s.shifts[c.code]?.coverage === "night",
+      ).length >
+      Object.entries(p.cells).filter(
+        ([key, c]) =>
+          key.startsWith(n.id + ":") && s.shifts[c.code]?.coverage === "day",
+      ).length
+        ? "night"
+        : "day");
+  const dayClass = (d) =>
+    `${d && d % 14 === 0 ? "period-start" : ""} ${date(p, d).getUTCDay() === 0 ? "sunday" : date(p, d).getUTCDay() === 6 ? "saturday" : ""}`;
+  const cols =
+    '<colgroup><col class="staff-width"><col span="' +
+    p.days +
+    '"><col span="' +
+    (payCount + 1) +
+    '" class="hours-width"></colgroup>';
+  const headers = (label) =>
+    `<thead><tr><th rowspan="3" class="section-label">${label}</th>${Array.from({ length: payCount }, (_, i) => `<th colspan="${Math.min(14, p.days - i * 14)}" class="pay-period ${i ? "period-start" : ""}">PAY PERIOD ${i + 1} · ${fmt(date(p, i * 14))} – ${fmt(date(p, Math.min(p.days - 1, i * 14 + 13)))}</th>`).join("")}${Array.from({ length: payCount }, (_, i) => `<th rowspan="3" class="hours-head ${i === 0 ? "period-start" : ""}">PP${i + 1}<br>Hours<br><small>Target 80*</small></th>`).join("")}<th rowspan="3" class="hours-head">Total<br>Hours</th></tr><tr>${indices.map((d) => `<th class="date-head ${dayClass(d)}">${date(p, d).getUTCMonth() + 1}/${date(p, d).getUTCDate()}</th>`).join("")}</tr><tr>${indices.map((d) => `<th class="weekday ${dayClass(d)}">${["S", "M", "T", "W", "Th", "F", "S"][date(p, d).getUTCDay()]}</th>`).join("")}</tr></thead>`;
+  const rows = (staff) =>
+    staff.length
+      ? staff
+          .map(
+            (n) =>
+              `<tr><th class="nurse-name">${esc(n.name)} RN${n.qualified ? " *" : ""}</th>${indices
+                .map((d) => {
+                  const c = cell(p, n.id, d);
+                  return `<td class="${d && d % 14 === 0 ? "period-start" : ""}"><button class="shift ${s.shifts[c.code].hours ? "working" : c.code === "OFF" ? "off" : "leave"}" data-cell="${n.id}:${d}" aria-label="${esc(n.name)}, ${fmt(date(p, d))}, ${c.code}${c.charge ? ", charge" : ""}" ${manager() ? "" : "disabled"}>${c.code === "OFF" ? "/" : esc(c.code)}${c.charge ? "<sup>c</sup>" : ""}</button></td>`;
+                })
+                .join("")}${Array.from({ length: payCount }, (_, i) => {
+                const h = hours(s, n, p, i * 14, Math.min(p.days, i * 14 + 14));
+                return `<td class="hours ${i === 0 ? "period-start" : ""} ${h !== n.target ? "hours-error" : ""}" title="Target ${n.target} hours per pay period">${h}<small> / ${n.target}</small></td>`;
+              }).join("")}<td class="hours">${hours(s, n)}</td></tr>`,
+          )
+          .join("")
+      : `<tr><td colspan="${1 + p.days + payCount + 1}">No staff in this section.</td></tr>`;
+  const coverageRows = [
+    ["Day nurses", "day", s.settings.day],
+    ["Night nurses", "night", s.settings.night],
+    ["Charge — day / night", "charge", s.settings.charge],
   ]
     .map(
       ([label, key, target]) =>
-        `<tr><th>${label}</th>${v.days
-          .slice(from, from + 14)
-          .map(
-            (d) =>
-              `<td class="${(key === "charge" ? d.dayCharge >= target && d.nightCharge >= target : d[key] >= target) ? "ok" : "bad"}">${key === "charge" ? d.dayCharge + " / " + d.nightCharge : d[key] + " / " + target}</td>`,
-          )
-          .join("")}<td></td></tr>`,
+        `<tr><th>${label}</th>${v.days.map((d, i) => `<td class="${i && i % 14 === 0 ? "period-start" : ""} ${(key === "charge" ? d.dayCharge >= target && d.nightCharge >= target : d[key] >= target) ? "coverage-ok" : "coverage-bad"}">${key === "charge" ? d.dayCharge + "/" + d.nightCharge : d[key] + "/" + target}</td>`).join("")}<td colspan="${payCount + 1}"></td></tr>`,
+    )
+    .join("");
+  return `<div class="sheet-controls"><label>Schedule <select id="period" aria-label="Scheduling period">${options(
+    s.periods.map((p) => [p.id, `${p.start} · ${p.days} days`]),
+    s.active,
+  )}</select></label><button id="newperiod" ${manager() ? "" : "disabled"}>New period</button><button id="request">Time off / swap request</button><button id="csv">Export CSV</button><button id="print">Print sheet</button><button id="publish" ${manager() ? "" : "disabled"}>Publish roster</button><input id="search" aria-label="Find a nurse" placeholder="Find a nurse" value="${esc(search)}"></div><section class="paper-sheet"><div class="sheet-title"><h1>PEDIATRIC UNIT NURSING WORK SCHEDULE</h1><p>${fmt(date(p, 0), { month: "long", day: "numeric", year: "numeric" })} to ${fmt(date(p, p.days - 1), { month: "long", day: "numeric", year: "numeric" })}</p><p>${p.days} days · ${payCount} pay periods of 14 days · Target: 80 hours per nurse per pay period* · <strong>${p.status.toUpperCase()}</strong></p></div><div class="sheet-help">Click a cell to change a shift. Yellow = working shift. / = off duty. c = charge assignment. * after a name = charge qualified.</div><div class="table-scroll"><table class="roster paper-grid" aria-label="Day shift schedule">${cols}${headers("DAY SHIFT")}<tbody>${rows(visible.filter((n) => group(n) === "day"))}</tbody></table><table class="roster paper-grid night-section" aria-label="Night shift schedule">${cols}${headers("NIGHT SHIFT")}<tbody>${rows(visible.filter((n) => group(n) === "night"))}</tbody></table><table class="roster paper-grid coverage-table" aria-label="Daily coverage validation">${cols}<tbody>${coverageRows}</tbody></table></div><div class="sheet-notes"><div><strong>SHIFT KEY</strong><p>${Object.entries(
+    s.shifts,
+  )
+    .filter(([code]) => code !== "OFF")
+    .map(
+      ([code, x]) =>
+        `<span><b>${code}</b> = ${x.start ? x.start + "–" + x.end : esc(x.label)}</span>`,
     )
     .join(
-      "",
-    )}</tfoot></table></div><div class="legend"><span><i class="day"></i>D · Long day</span><span><i class="night"></i>N · Night</span><span><i class="partial"></i>Partial shift</span><span><i class="leave"></i>Leave / time off</span><span>★ Charge assignment</span><span>· Off duty</span></div></section><div class="below"><div><h3>Small changes. Shared responsibility.</h3><p>Every edit reopens a published roster as a draft. Coverage and hours update as you work.</p></div><button id="request" class="primary">Request time off or a swap</button></div>`;
+      " · ",
+    )}</p><p>* Default 80h per 14-day pay period. Individual targets can be edited in Team. D/N elapsed duration is 12.5h before configured unpaid breaks. e4b and N times require confirmation.</p></div><div class="signatures"><p>Prepared by: ____________________</p><p>Approved by: ____________________</p><p>Date: ____________________</p></div></div></section>`;
 }
+
 function requests() {
   return `<section class="panel"><div class="panel-heading"><div><span class="eyebrow">APPROVAL QUEUE</span><h2>Requests & swaps</h2></div><button id="request" class="primary">New request</button></div><div class="cards">${
     s.requests.length
@@ -289,7 +306,7 @@ function requests() {
   }</div></section>`;
 }
 function team() {
-  return `<section class="panel"><div class="panel-heading"><div><span class="eyebrow">YOUR PEOPLE</span><h2>${s.staff.length} people. One caring team.</h2></div><button id="addstaff" ${manager() ? "" : "disabled"}>Add staff / relief nurse</button></div><div class="cards">${s.staff
+  return `<section class="panel"><div class="panel-heading"><div><span class="eyebrow">YOUR PEOPLE</span><h2>Staff and PTO balances</h2></div><button id="addstaff" ${manager() ? "" : "disabled"}>Add staff / relief nurse</button></div><div class="cards">${s.staff
     .map(
       (n) =>
         `<article><div class="person"><span class="avatar">${n.name
@@ -324,7 +341,7 @@ function bind() {
   on("#addstaff", () =>
     openModal(
       "Add staff or relief nurse",
-      '<label>Fictional display name<input name="name" maxlength="100" required></label><label>Target per 14-day pay period<input name="target" type="number" value="80" min="0" max="500" step="0.25" required></label><label class="check"><input name="qualified" type="checkbox"> Charge qualified</label><button class="primary">Add staff member</button>',
+      '<label>Fictional display name<input name="name" maxlength="100" required></label><label>Target per 14-day pay period<input name="target" type="number" value="80" min="0" max="500" step="0.25" required></label><label class="check"><input name="qualified" type="checkbox"> Charge qualified</label><label>Sheet section<select name="group"><option value="day">Day shift</option><option value="night">Night shift</option></select></label><button class="primary">Add staff member</button>',
       (f) => {
         const next = copy(s);
         next.staff.push({
@@ -333,6 +350,7 @@ function bind() {
           target: +f.target,
           pto: 0,
           qualified: !!f.qualified,
+          group: f.group || "day",
         });
         for (const p of next.periods) p.status = "Draft";
         commit(next, "Added staff member " + f.name);
@@ -499,7 +517,13 @@ function bind() {
         const n = s.staff.find((n) => n.id === b.dataset.staff);
         openModal(
           "Staff details",
-          `<label>Name<input name="name" value="${esc(n.name)}" maxlength="100" required></label><label>Target hours per 14-day pay period<input name="target" type="number" min="0" max="500" step="0.25" value="${n.target}" required></label><label>Available PTO hours<input name="pto" type="number" min="0" max="5000" step="0.25" value="${n.pto}" required></label><label class="check"><input name="qualified" type="checkbox" ${n.qualified ? "checked" : ""}> Charge qualified</label><button class="primary">Save staff details</button>`,
+          `<label>Name<input name="name" value="${esc(n.name)}" maxlength="100" required></label><label>Target hours per 14-day pay period<input name="target" type="number" min="0" max="500" step="0.25" value="${n.target}" required></label><label>Available PTO hours<input name="pto" type="number" min="0" max="5000" step="0.25" value="${n.pto}" required></label><label class="check"><input name="qualified" type="checkbox" ${n.qualified ? "checked" : ""}> Charge qualified</label><label>Sheet section<select name="group">${options(
+            [
+              ["day", "Day shift"],
+              ["night", "Night shift"],
+            ],
+            n.group || "day",
+          )}</select></label><button class="primary">Save staff details</button>`,
           (f) => {
             const next = copy(s),
               x = next.staff.find((x) => x.id === n.id);

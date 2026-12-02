@@ -49,6 +49,7 @@ export function seed() {
   ];
   const staff = names.map((name, i) => ({
     id: `n${i + 1}`,
+    group: i % 2 ? "night" : "day",
     name,
     qualified: [0, 1, 4, 6].includes(i),
     pto: 80,
