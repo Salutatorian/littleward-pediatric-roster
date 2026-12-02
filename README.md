@@ -1,10 +1,10 @@
 # Nurse Scheduler
 
-A plain editable schedule sheet for eight fictional nurses. The prepared periods are December 3–30, 2026 and December 31, 2026–January 27, 2027.
+A plain editable schedule sheet for eight fictional nurses. The prepared periods are December 6, 2026–January 2, 2027 and January 3–30, 2027.
 
 ## Hours and days off
 
-- **40 regular hours minimum per seven-day workweek, plus overtime when coverage is short.** Workweeks start on the schedule's first date; the weekly columns show the date ranges.
+- **40 regular hours minimum per seven-day workweek, plus overtime when coverage is short.** Workweeks run Sunday–Saturday; each 28-day period begins on Sunday and the weekly columns show their date ranges.
 - The generator first allocates regular hours, then extends existing assignments only where coverage or charge gaps remain. It protects three full days off; overtime does not turn off days into extra working days.
 - Maximum three consecutive working days, including between weeks and adjacent saved periods.
 - `/` means no scheduled work: zero worked hours, no coverage, no charge assignment. Explicitly edited off days remain off when filling that period again.
@@ -70,3 +70,5 @@ npx playwright test
 Tests cover weekly hours and days off across randomized schedules, consecutive-work limits, approved leave, PTO credits, zero-work off codes, charge/coverage gaps, period preservation, swaps, persistent browser edits, offline reloads, authentication, permissions and shared conflicts. Password reset, account deletion, SSO, payroll integration and organization-specific work rules require further implementation.
 
 Retired assistant-invented clocks are excluded from active shifts, dropdowns and new simulations. Earlier records are retained in backup history. Overtime figures are scheduling totals; organization-specific payroll treatment of paid leave and overtime is not implemented.
+
+The Sunday alignment update preserves earlier Thursday-based periods in backup history and carries approved and pending leave by calendar date. New periods must start on Sunday; Simulate next 28 days continues Sunday–Saturday automatically.

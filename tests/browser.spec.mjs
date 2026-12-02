@@ -60,7 +60,7 @@ test("two prepared periods are editable and next simulation preserves the earlie
 }) => {
   await page.goto("/");
   await expect(page.locator(".sheet-title")).toContainText(
-    "December 3, 2026 to December 30, 2026",
+    "December 6, 2026 to January 2, 2027",
   );
   const original = await page.locator("#period").inputValue();
   await page.locator('[data-cell="n1:0"]').click();
@@ -69,11 +69,11 @@ test("two prepared periods are editable and next simulation preserves the earlie
   await expect(page.locator('[data-cell="n1:0"]')).toHaveText("/");
   await page.getByRole("button", { name: "Simulate next 28 days" }).click();
   await expect(page.locator(".sheet-title")).toContainText(
-    "December 31, 2026 to January 27, 2027",
+    "January 3, 2027 to January 30, 2027",
   );
   await page.getByRole("button", { name: "Simulate next 28 days" }).click();
   await expect(page.locator(".sheet-title")).toContainText(
-    "January 28, 2027 to February 24, 2027",
+    "January 31, 2027 to February 27, 2027",
   );
   await page.locator("#period").selectOption(original);
   await expect(page.locator('[data-cell="n1:0"]')).toHaveText("/");
@@ -84,8 +84,8 @@ test("Christmas time off and Thanksgiving history are visible and editable", asy
   page,
 }) => {
   await page.goto("/");
-  await expect(page.locator('[data-cell="n1:22"]')).toHaveText("R");
-  await expect(page.locator('[data-cell="n2:22"]')).toHaveText("R");
+  await expect(page.locator('[data-cell="n1:19"]')).toHaveText("R");
+  await expect(page.locator('[data-cell="n2:19"]')).toHaveText("R");
   await page.locator('[data-view="Requests"]').click();
   const amelia = page
     .locator(".holiday-table tbody tr")
@@ -103,7 +103,7 @@ test("Christmas time off and Thanksgiving history are visible and editable", asy
   await expect(amelia).toContainText("Normal");
   await page.locator('[data-view="Roster"]').click();
   await page.getByRole("button", { name: "Fill schedule" }).click();
-  await expect(page.locator('[data-cell="n1:22"]')).toHaveText("R");
+  await expect(page.locator('[data-cell="n1:19"]')).toHaveText("R");
 });
 test("forty regular hours plus overtime cover shifts while days off stay protected", async ({
   page,
@@ -202,7 +202,7 @@ test("mobile layout contains scrolling inside roster and creates reusable period
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   await page.getByRole("button", { name: "New period", exact: true }).click();
-  await page.locator('input[name="start"]').fill("2026-12-16");
+  await page.locator('input[name="start"]').fill("2026-12-20");
   await page
     .getByRole("button", { name: "Create period", exact: true })
     .click();

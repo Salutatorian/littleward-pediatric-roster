@@ -13,6 +13,41 @@ import {
   checkState,
   weeklyStats,
 } from "../public/domain.mjs";
+test("prepared rosters and their successors start on Sunday", () => {
+  const s = migrateStaffing(seed(1));
+  assert.equal(s.periods[0].start, "2026-12-06");
+  for (const p of s.periods)
+    assert.equal(new Date(p.start + "T12:00:00Z").getUTCDay(), 0);
+  const next = simulateNextPeriod(s, 1);
+  assert.equal(
+    next.periods.find((p) => p.id === next.active).start,
+    "2027-01-03",
+  );
+});
+test("new rosters reject a Thursday start", () => {
+  assert.throws(() => newPeriod(seed(1), "2027-01-07", 28), /Sunday/);
+});
+test("calendar alignment preserves Christmas leave dates, balances and prior roster history", () => {
+  let old = seed(2);
+  old.periods[0].start = "2026-12-03";
+  delete old.calendarRevision;
+  for (const r of old.requests) {
+    r.day += 3;
+    r.end += 3;
+  }
+  old.staff[0].pto = 72;
+  const updated = migrateStaffing(old),
+    p = updated.periods.find((p) => p.start === "2026-12-06");
+  assert.ok(p);
+  assert.equal(updated.staff[0].pto, 72);
+  assert.equal(p.cells["n1:19"].code, "R");
+  assert.ok(updated.archivedPeriods.some((p) => p.start === "2026-12-03"));
+  assert.ok(
+    updated.periods.every(
+      (p) => new Date(p.start + "T12:00:00Z").getUTCDay() === 0,
+    ),
+  );
+});
 test("unapproved short-night clocks are absent from active rosters", () => {
   const s = seed(1);
   for (const code of ["n4", "N4", "n8", "n", "l"]) {
@@ -165,7 +200,7 @@ test("mostly twelve-hour shifts retain Christmas requests and Thanksgiving histo
     v = validate(s);
   const codes = new Set(Object.values(p.cells).map((c) => c.code));
   for (const code of ["D", "N", "R"]) assert.ok(codes.has(code), code);
-  const christmas = 22;
+  const christmas = 19;
   for (const id of ["n1", "n2"])
     assert.equal(p.cells[`${id}:${christmas}`].code, "R");
   for (const id of ["n7", "n8"])
@@ -328,9 +363,9 @@ test("swaps are atomic and reject stale roster requests", () => {
 test("new periods preserve previous schedules and do not repeat PTO deductions", () => {
   let s = seed();
   let old = s.active;
-  s = newPeriod(s, "2026-12-16", 14, true);
+  s = newPeriod(s, "2026-12-20", 14, true);
   assert.equal(s.periods.length, 2);
   assert.notEqual(old, s.active);
-  assert.equal(s.periods[0].start, "2026-12-03");
+  assert.equal(s.periods[0].start, "2026-12-06");
   assert.equal(s.staff[0].pto, 80);
 });

@@ -56,7 +56,7 @@ export function seed(randomSeed = randomNumberSeed()) {
   }));
   const p = {
     id: "p1",
-    start: "2026-12-03",
+    start: "2026-12-06",
     days: 28,
     status: "Draft",
     cells: {},
@@ -75,6 +75,7 @@ export function seed(randomSeed = randomNumberSeed()) {
     weeklyRevision: 1,
     overtimeCoverRevision: 1,
     clockRevision: 1,
+    calendarRevision: 1,
     staffingRevision: 2,
     overtimeRevision: 1,
     patternRevision: 1,
@@ -91,6 +92,7 @@ export function seed(randomSeed = randomNumberSeed()) {
       maxWeeklyHours: 48,
       minRestHours: 11,
       weeklyHours: 40,
+      weekStartsOn: 0,
       minDaysOff: 3,
       maxConsecutive: 3,
       charge: 1,
@@ -377,6 +379,8 @@ export function newPeriod(state, start, days, duplicate = false) {
     days > 42
   )
     throw Error("Choose a date and 1–42 days");
+  if (new Date(start + "T12:00:00Z").getUTCDay() !== 0)
+    throw Error("Start date must be a Sunday.");
   const s = copy(state),
     old = period(s),
     p = { id: uid(), start, days, status: "Draft", cells: {} };
@@ -770,8 +774,16 @@ export function simulateNextPeriod(state, randomSeed = randomNumberSeed()) {
   return simulatePeriod(state, start, randomSeed);
 }
 export function simulatePeriod(state, start, randomSeed = randomNumberSeed()) {
-  let s = newPeriod(state, start, 28, false),
-    p = period(s);
+  const conflict = state.periods.find((p) => p.start === start);
+  if (conflict?.days === 28)
+    throw Error("A period already starts on this date");
+  let s = conflict ? copy(state) : newPeriod(state, start, 28, false);
+  if (conflict) {
+    const next = { id: uid(), start, days: 28, status: "Draft", cells: {} };
+    s.periods.push(next);
+    s.active = next.id;
+  }
+  const p = period(s);
   const dates = Array.from({ length: p.days }, (_, day) => dayDate(p, day));
   const occupied = new Set();
   for (const old of state.periods) {
@@ -793,6 +805,9 @@ export function simulatePeriod(state, start, randomSeed = randomNumberSeed()) {
           period: p.id,
           day: days[0],
           end: days.at(-1),
+          ...(r.type === "PTO"
+            ? { hours: (r.hours * days.length) / (r.end - r.day + 1) }
+            : {}),
           carriedFrom: r.id,
         });
         occupied.add(r.staff + ":" + days.join(","));
@@ -810,11 +825,11 @@ export function simulatePeriod(state, start, randomSeed = randomNumberSeed()) {
 function prepareSimulations(state) {
   if (state.simulationRevision === 1) return enforceWeeklyPolicy(state);
   let s = copy(state);
-  for (const start of ["2026-12-03", "2026-12-31"])
+  for (const start of ["2026-12-06", "2027-01-03"])
     if (!s.periods.some((p) => p.start === start && p.days === 28))
       s = simulatePeriod(s, start);
   s.active = s.periods.find(
-    (p) => p.start === "2026-12-03" && p.days === 28,
+    (p) => p.start === "2026-12-06" && p.days === 28,
   ).id;
   s.simulationRevision = 1;
   return enforceWeeklyPolicy(s);
@@ -1357,7 +1372,7 @@ function safeDutyChange(s, p, n, day, code) {
   return true;
 }
 function retireUnapprovedClocks(state) {
-  if (state.clockRevision === 1) return state;
+  if (state.clockRevision === 1) return alignSundayPeriods(state);
   let s = copy(state),
     active = s.active;
   s.clockRevision = 1;
@@ -1395,5 +1410,83 @@ function retireUnapprovedClocks(state) {
     );
   }
   s.active = active;
+  return alignSundayPeriods(s);
+}
+
+function sundayOnOrAfter(iso) {
+  const date = new Date(iso + "T12:00:00Z");
+  date.setUTCDate(date.getUTCDate() + ((7 - date.getUTCDay()) % 7));
+  return date.toISOString().slice(0, 10);
+}
+function alignSundayPeriods(state) {
+  if (state.calendarRevision === 1) return state;
+  let s = copy(state);
+  const original = copy(state),
+    oldActive = period(state),
+    starts = new Set(["2026-12-06", "2027-01-03"]);
+  for (const p of original.periods)
+    if (p.days === 28 && new Date(p.start + "T12:00:00Z").getUTCDay() !== 0)
+      starts.add(sundayOnOrAfter(p.start));
+  for (const start of [...starts].sort())
+    if (!s.periods.some((p) => p.start === start && p.days === 28))
+      s = simulatePeriod(s, start);
+  const removed = s.periods.filter(
+      (p) =>
+        new Date(p.start + "T12:00:00Z").getUTCDay() !== 0 ||
+        (starts.has(p.start) && p.days !== 28),
+    ),
+    removedIds = new Set(removed.map((p) => p.id));
+  for (const r of original.requests.filter(
+    (r) =>
+      removedIds.has(r.period) && r.status === "Pending" && r.type !== "Swap",
+  )) {
+    const old = original.periods.find((p) => p.id === r.period);
+    for (const p of s.periods.filter((p) => !removedIds.has(p.id))) {
+      const days = Array.from({ length: p.days }, (_, day) => day).filter(
+        (day) =>
+          dayDate(p, day) >= dayDate(old, r.day) &&
+          dayDate(p, day) <= dayDate(old, r.end),
+      );
+      if (
+        days.length &&
+        !s.requests.some(
+          (existing) =>
+            existing.period === p.id && existing.carriedFrom === r.id,
+        )
+      )
+        s.requests.push({
+          ...copy(r),
+          id: uid(),
+          period: p.id,
+          day: days[0],
+          end: days.at(-1),
+          ...(r.type === "PTO"
+            ? { hours: (r.hours * days.length) / (r.end - r.day + 1) }
+            : {}),
+          carriedFrom: r.id,
+        });
+    }
+  }
+  s.archivedPeriods = [...(s.archivedPeriods || []), ...removed];
+  s.archivedRequests = [
+    ...(s.archivedRequests || []),
+    ...s.requests.filter((r) => removedIds.has(r.period)),
+  ];
+  s.periods = s.periods.filter((p) => !removedIds.has(p.id));
+  s.requests = s.requests.filter((r) => !removedIds.has(r.period));
+  s.active =
+    s.periods.find(
+      (p) => p.start === sundayOnOrAfter(oldActive.start) && p.days === 28,
+    )?.id || s.periods.find((p) => p.start === "2026-12-06").id;
+  s.calendarRevision = 1;
+  s.settings.weekStartsOn = 0;
+  s.history = [
+    {
+      at: new Date().toISOString(),
+      actor: "System",
+      action: "Aligned roster weeks to Sunday–Saturday",
+    },
+    ...s.history,
+  ].slice(0, 500);
   return s;
 }
