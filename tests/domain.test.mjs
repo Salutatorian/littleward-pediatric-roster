@@ -11,7 +11,55 @@ import {
   fillRoster,
   simulateNextPeriod,
   checkState,
+  weeklyStats,
 } from "../public/domain.mjs";
+test("every nurse works forty hours with three full days off each week", () => {
+  for (let seedNumber = 0; seedNumber < 10; seedNumber++) {
+    const s = seed(seedNumber);
+    for (const n of s.staff)
+      for (const w of weeklyStats(s, n)) {
+        assert.equal(w.hours, 40, `${n.name} week ${w.week}`);
+        assert.equal(w.workedDays, 4);
+        assert.equal(w.offDays, 3);
+        assert.equal(w.longShifts, 3);
+        assert.equal(w.shortShifts, 1);
+      }
+    assert.equal(validate(s).restIssues.length, 0);
+    assert.equal(validate(s).hoursIssues.length, 0);
+    assert.equal(validate(s).safe, false);
+    assert.ok(validate(s).days.some((d) => d.day < 2 || d.night < 2));
+  }
+});
+test("a seventh workday and excess weekly hours are flagged instead of being called safe", () => {
+  const s = seed(20);
+  for (let day = 0; day < 7; day++)
+    s.periods[0].cells[`n5:${day}`] = { code: "D", charge: false };
+  const v = validate(s);
+  assert.ok(v.hoursIssues.some((x) => x.staff === "n5"));
+  assert.ok(v.restIssues.some((x) => x.staff === "n5"));
+  assert.equal(v.safe, false);
+});
+test("paid leave reduces the worked-hours requirement instead of adding extra work", () => {
+  let s = seed(12);
+  s.requests.push({
+    id: "paid-leave",
+    period: s.active,
+    staff: "n1",
+    type: "PTO",
+    day: 0,
+    end: 0,
+    hours: 12,
+    status: "Pending",
+  });
+  s = approveRequest(s, "paid-leave", true);
+  s = fillRoster(s, false, false, 12);
+  const week = weeklyStats(s, s.staff[0])[0];
+  assert.equal(week.hours, 28);
+  assert.equal(week.leaveHours, 12);
+  assert.equal(week.paidHours, 40);
+  assert.ok(week.offDays >= 3);
+  assert.equal(validate(s).hoursIssues.length, 0);
+});
 test("no-work code cannot be configured to add worked hours", () => {
   const s = seed();
   s.shifts.OFF.hours = 8;
@@ -37,9 +85,10 @@ test("next 28-day simulation follows current period without changing prior edits
   expected.setUTCDate(expected.getUTCDate() + 28);
   assert.equal(next.start, expected.toISOString().slice(0, 10));
   assert.equal(JSON.stringify(s.periods.find((p) => p.id === old)), before);
-  assert.equal(validate(s).safe, true);
+  assert.equal(validate(s).hoursIssues.length, 0);
+  assert.equal(validate(s).restIssues.length, 0);
 });
-test("seeded simulations vary while maintaining precise coverage and approved leave", () => {
+test("seeded simulations vary while respecting weekly hours, rest and approved leave", () => {
   const s = seed();
   const a = fillRoster(s, false, false, 10),
     b = fillRoster(s, false, false, 20);
@@ -49,7 +98,8 @@ test("seeded simulations vary while maintaining precise coverage and approved le
   );
   for (let i = 0; i < 25; i++) {
     const generated = fillRoster(s, false, false, i);
-    assert.equal(validate(generated).safe, true, "seed " + i);
+    assert.equal(validate(generated).hoursIssues.length, 0, "hours seed " + i);
+    assert.equal(validate(generated).restIssues.length, 0, "rest seed " + i);
     for (const r of generated.requests.filter(
       (r) =>
         r.period === generated.active &&
@@ -68,24 +118,20 @@ test("seeded simulations vary while maintaining precise coverage and approved le
 test("default team contains eight nurses", () => {
   assert.equal(seed().staff.length, 8);
 });
-test("short shifts combine into continuous coverage and Christmas requests respect Thanksgiving history", () => {
+test("mostly twelve-hour shifts retain Christmas requests and Thanksgiving history", () => {
   const s = seed(),
     p = s.periods[0],
     v = validate(s);
   const codes = new Set(Object.values(p.cells).map((c) => c.code));
-  for (const code of ["D", "d", "N", "n", "n4", "R"])
-    assert.ok(codes.has(code), code);
+  for (const code of ["D", "N", "R"]) assert.ok(codes.has(code), code);
   const christmas = 22;
   for (const id of ["n1", "n2"])
     assert.equal(p.cells[`${id}:${christmas}`].code, "R");
   for (const id of ["n7", "n8"])
     assert.equal(p.cells[`${id}:${christmas}`].code === "R", false);
-  for (const day of v.days) {
-    assert.ok(day.day >= 2);
-    assert.ok(day.night >= 2);
-    assert.ok(day.dayCharge >= 1);
-    assert.ok(day.nightCharge >= 1);
-  }
+  assert.ok(v.days.some((day) => day.day < 2 || day.night < 2));
+  assert.equal(v.hoursIssues.length, 0);
+  assert.equal(v.restIssues.length, 0);
   assert.equal(s.shifts.n.start, "19:00");
   assert.equal(s.shifts.n4.start, "03:00");
   const next = fillRoster(s);
@@ -102,33 +148,27 @@ test("partial shift gaps and missing charge coverage are detected", () => {
   s.shifts.e4b.start = "16:00";
   assert.equal(validate(s).days[0].day, 1);
 });
-test("two day and two night nurses with one charge per shift are assigned daily", () => {
+test("coverage and charge shortages remain visible instead of creating overtime", () => {
   const s = seed(),
     v = validate(s);
   assert.equal(s.settings.day, 2);
   assert.equal(s.settings.night, 2);
-  for (const day of v.days) {
-    assert.equal(day.day, 2);
-    assert.equal(day.night, 2);
-    assert.equal(day.dayCharge, 1);
-    assert.equal(day.nightCharge, 1);
-  }
   assert.equal(v.required, 1344);
   assert.equal(v.available, 1280);
   assert.equal(v.gap, 64);
-  assert.equal(v.safe, true);
-  assert.equal(s.settings.allowOvertime, true);
-  assert.ok(v.overtimeTotal >= 148);
-  assert.equal(v.unmet.length, 0);
+  assert.equal(v.safe, false);
+  assert.equal(v.overtimeTotal, 0);
+  assert.equal(v.hoursIssues.length, 0);
+  assert.equal(v.restIssues.length, 0);
 });
-test("overtime is calculated per pay period and can be disabled", () => {
+test("hours over the weekly cap are reported", () => {
   const s = seed();
   for (let day = 0; day < 14; day++) delete s.periods[0].cells[`n1:${day}`];
   for (let day = 0; day < 7; day++)
     s.periods[0].cells[`n1:${day}`] = { code: "D", charge: false };
   assert.equal(
     hours(s, s.staff[0], s.periods[0], 0, 14) - s.staff[0].target,
-    7.5,
+    4,
   );
   s.settings.allowOvertime = false;
   assert.equal(validate(s).safe, false);
@@ -161,7 +201,7 @@ test("existing schedules migrate staffing once and retain removed staff records"
 test("two pay periods independently require 80 hours rather than just a 160h total", () => {
   const s = seed();
   s.periods[0].cells = {};
-  s.shifts.T = { label: "Test shift", hours: 8 };
+  s.shifts.T = { label: "Test shift", hours: 8, unpaidMinutes: 0 };
   for (let day = 0; day < 20; day++)
     s.periods[0].cells["n1:" + day] = { code: "T", charge: false };
   assert.equal(hours(s, s.staff[0]), 160);

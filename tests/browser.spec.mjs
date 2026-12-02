@@ -49,16 +49,19 @@ test("Christmas time off and Thanksgiving history are visible and editable", asy
   await page.getByRole("button", { name: "Fill schedule" }).click();
   await expect(page.locator('[data-cell="n1:22"]')).toHaveText("R");
 });
-test("overtime is shown per pay period and a covered roster can be published", async ({
+test("each nurse has forty hours and three days off weekly; coverage gaps block publishing", async ({
   page,
 }) => {
   await page.goto("/");
   await expect(page.locator(".nurse-name")).toHaveCount(8);
-  expect(await page.locator(".ot").count()).toBeGreaterThan(0);
-  await expect(page.locator(".ot").first()).toHaveText(/OT [0-9.]+h/);
+  for (const cell of await page.locator("[data-week]").all()) {
+    await expect(cell).toContainText("40");
+    await expect(cell).toContainText("3 off");
+  }
   await page.getByRole("button", { name: "Publish roster" }).click();
-  await expect(page.locator(".sheet-title")).toContainText("PUBLISHED");
-  await expect(page.locator("#modal")).not.toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Roster cannot be published yet" }),
+  ).toBeVisible();
 });
 test("saved local rosters use eight staff and new coverage without losing edits", async ({
   page,

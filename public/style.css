@@ -789,3 +789,19 @@ dialog p {
 .holiday-table tbody th {
   font-weight: normal;
 }
+
+.paper-grid .week-start {
+  border-left: 2px solid #777;
+}
+.paper-grid .hours-head small {
+  font-size: 0.6rem;
+  margin-top: 3px;
+}
+
+.paper-grid .week-start {
+  border-left: 2px solid #777;
+}
+.paper-grid .hours-head small {
+  font-size: 0.6rem;
+  margin-top: 3px;
+}
