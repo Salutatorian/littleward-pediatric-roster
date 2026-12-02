@@ -1,4 +1,4 @@
-const CACHE = "scheduler-mixed-v6";
+const CACHE = "scheduler-simulations-v7";
 const ASSETS = [
   "./",
   "./index.html",

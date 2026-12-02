@@ -3,9 +3,9 @@ export const uid = () => crypto.randomUUID();
 export const period = (s) => s.periods.find((p) => p.id === s.active);
 export const cell = (p, id, day) =>
   p.cells[`${id}:${day}`] || { code: "OFF", charge: false };
-export function seed() {
+export function seed(randomSeed = randomNumberSeed()) {
   const shifts = {
-    OFF: { label: "Off duty", hours: 0 },
+    OFF: { label: "No work", hours: 0 },
     R: { label: "Requested off", hours: 0 },
     HO: { label: "Holiday off", hours: 0 },
     D: {
@@ -56,7 +56,7 @@ export function seed() {
   }));
   const p = {
     id: "p1",
-    start: "2026-12-02",
+    start: "2026-12-03",
     days: 28,
     status: "Draft",
     cells: {},
@@ -93,7 +93,7 @@ export function seed() {
     },
   };
   initial.holidayHistory = exampleHolidayHistory(initial);
-  return fillRoster(initial, false, true);
+  return fillRoster(initial, false, true, randomSeed);
 }
 
 export function migrateStaffing(state) {
@@ -289,6 +289,8 @@ export function validate(s) {
   };
 }
 export function editCell(state, id, day, code, charge = false) {
+  if (code === "/") code = "OFF";
+  if (state.shifts[code] && !state.shifts[code].hours) charge = false;
   const s = copy(state),
     p = period(s),
     n = s.staff.find((n) => n.id === id);
@@ -302,7 +304,11 @@ export function editCell(state, id, day, code, charge = false) {
     throw Error("Invalid roster assignment");
   if (charge && (!n.qualified || !s.shifts[code].coverage))
     throw Error("Charge requires a qualified nurse on a full shift");
-  p.cells[`${id}:${day}`] = { code, charge };
+  p.cells[`${id}:${day}`] = {
+    code,
+    charge,
+    ...(!s.shifts[code].hours ? { locked: true } : {}),
+  };
   p.status = "Draft";
   return s;
 }
@@ -367,6 +373,8 @@ export function newPeriod(state, start, days, duplicate = false) {
   return s;
 }
 export function checkState(s) {
+  if (s.shifts?.OFF?.hours !== 0 || s.shifts.OFF.coverage)
+    throw Error("/ must have zero worked hours and no coverage");
   if (
     s?.schema !== 1 ||
     !Array.isArray(s.staff) ||
@@ -510,10 +518,17 @@ function dayDate(p, day) {
   date.setUTCDate(date.getUTCDate() + day);
   return date.toISOString().slice(0, 10);
 }
-export function fillRoster(state, saveSnapshot = true, demoHolidays = false) {
+export function fillRoster(
+  state,
+  saveSnapshot = true,
+  demoHolidays = false,
+  randomSeed = randomNumberSeed(),
+) {
   const s = copy(state),
     p = period(s);
   shortShiftCodes(s);
+  const random = seededRandom(randomSeed);
+  p.randomSeed = randomSeed >>> 0;
   if (saveSnapshot)
     s.previousSchedules = [...(s.previousSchedules || []), copy(p)];
   const groups = ["day", "night"].map((group) =>
@@ -577,7 +592,10 @@ export function fillRoster(state, saveSnapshot = true, demoHolidays = false) {
         });
     }
   }
-  p.cells = {};
+  const locked = Object.entries(p.cells).filter(
+    ([, c]) => c.locked && !s.shifts[c.code]?.hours,
+  );
+  p.cells = Object.fromEntries(locked);
   for (let day = 0; day < p.days; day++) {
     const leave = new Map();
     for (const r of s.requests)
@@ -589,15 +607,26 @@ export function fillRoster(state, saveSnapshot = true, demoHolidays = false) {
         r.end >= day
       )
         leave.set(r.staff, r.type);
+    for (const [key, c] of locked) {
+      const [id, d] = key.split(":");
+      if (+d === day) leave.set(id, c.code);
+    }
     for (const [staff, code] of leave)
-      p.cells[`${staff}:${day}`] = { code, charge: false };
+      p.cells[`${staff}:${day}`] = {
+        code,
+        charge: false,
+        ...(p.cells[`${staff}:${day}`]?.locked ? { locked: true } : {}),
+      };
     for (const [g, nurses] of groups.entries()) {
       const group = g ? "night" : "day",
         available = nurses.filter((n) => !leave.has(n.id));
       const score = (n) => hours(s, n, p, Math.floor(day / 14) * 14, day);
+      const ranks = new Map(available.map((n) => [n.id, random()]));
       const sorted = available
         .slice()
-        .sort((a, b) => score(a) - score(b) || a.id.localeCompare(b.id));
+        .sort(
+          (a, b) => score(a) - score(b) || ranks.get(a.id) - ranks.get(b.id),
+        );
       const lead = sorted.find((n) => n.qualified) || sorted[0];
       if (!lead) continue;
       p.cells[`${lead.id}:${day}`] = {
@@ -611,7 +640,7 @@ export function fillRoster(state, saveSnapshot = true, demoHolidays = false) {
           charge: false,
         };
       if (others.length >= 2) {
-        const [early, late] = day % 2 ? [others[1], others[0]] : others;
+        const [early, late] = others;
         p.cells[`${early.id}:${day}`] = { code: g ? "n" : "d", charge: false };
         p.cells[`${late.id}:${day}`] = {
           code: g ? "n4" : "e4b",
@@ -630,7 +659,7 @@ export function fillRoster(state, saveSnapshot = true, demoHolidays = false) {
         day < to && hours(s, n, p, from, to) < n.target;
         day++
       )
-        if (cell(p, n.id, day).code === "OFF") {
+        if (cell(p, n.id, day).code === "OFF" && !cell(p, n.id, day).locked) {
           const remaining = n.target - hours(s, n, p, from, to);
           p.cells[`${n.id}:${day}`] = {
             code:
@@ -649,7 +678,7 @@ export function fillRoster(state, saveSnapshot = true, demoHolidays = false) {
   return s;
 }
 function migratePattern(state) {
-  if (state.patternRevision === 1) return state;
+  if (state.patternRevision === 1) return prepareSimulations(state);
   let s = copy(state);
   shortShiftCodes(s);
   s.holidayHistory ??= exampleHolidayHistory(s);
@@ -678,7 +707,7 @@ function migratePattern(state) {
     }
   }
   s.active = active;
-  return s;
+  return prepareSimulations(s);
 }
 function minimumCoverage(s, p, day, group, chargeOnly = false) {
   const from = group === "day" ? 420 : 1140,
@@ -717,4 +746,82 @@ function minimumCoverage(s, p, day, group, chargeOnly = false) {
     );
   }
   return Number.isFinite(min) ? min : 0;
+}
+
+function randomNumberSeed() {
+  return crypto.getRandomValues(new Uint32Array(1))[0];
+}
+function seededRandom(seed) {
+  let value = seed >>> 0;
+  return () => {
+    value += 0x6d2b79f5;
+    let t = value;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+export function simulateNextPeriod(state, randomSeed = randomNumberSeed()) {
+  const p = period(state),
+    start = dayDate(p, p.days);
+  let s;
+  const existing = state.periods.find(
+    (p) => p.start === start && p.days === 28,
+  );
+  if (existing) {
+    s = copy(state);
+    s.active = existing.id;
+    return s;
+  }
+  return simulatePeriod(state, start, randomSeed);
+}
+export function simulatePeriod(state, start, randomSeed = randomNumberSeed()) {
+  let s = newPeriod(state, start, 28, false),
+    p = period(s);
+  const dates = Array.from({ length: p.days }, (_, day) => dayDate(p, day));
+  const occupied = new Set();
+  for (const old of state.periods) {
+    for (const r of state.requests.filter(
+      (r) =>
+        r.period === old.id && r.status === "Approved" && r.type !== "Swap",
+    )) {
+      const days = dates
+        .map((date, index) =>
+          date >= dayDate(old, r.day) && date <= dayDate(old, r.end)
+            ? index
+            : -1,
+        )
+        .filter((day) => day >= 0);
+      if (days.length && !occupied.has(r.staff + ":" + days.join(","))) {
+        s.requests.push({
+          ...copy(r),
+          id: uid(),
+          period: p.id,
+          day: days[0],
+          end: days.at(-1),
+          carriedFrom: r.id,
+        });
+        occupied.add(r.staff + ":" + days.join(","));
+      }
+    }
+    for (const [key, c] of Object.entries(old.cells)) {
+      if (!c.locked || s.shifts[c.code]?.hours) continue;
+      const [id, day] = key.split(":"),
+        nextDay = dates.indexOf(dayDate(old, +day));
+      if (nextDay >= 0) p.cells[`${id}:${nextDay}`] = copy(c);
+    }
+  }
+  return fillRoster(s, false, false, randomSeed);
+}
+function prepareSimulations(state) {
+  if (state.simulationRevision === 1) return state;
+  let s = copy(state);
+  for (const start of ["2026-12-03", "2026-12-31"])
+    if (!s.periods.some((p) => p.start === start && p.days === 28))
+      s = simulatePeriod(s, start);
+  s.active = s.periods.find(
+    (p) => p.start === "2026-12-03" && p.days === 28,
+  ).id;
+  s.simulationRevision = 1;
+  return s;
 }

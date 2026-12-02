@@ -12,6 +12,7 @@ import {
   checkState,
   migrateStaffing,
   fillRoster,
+  simulateNextPeriod,
 } from "./domain.mjs";
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
@@ -285,7 +286,7 @@ function roster(p, v) {
   return `<div class="sheet-controls"><label>Schedule <select id="period" aria-label="Scheduling period">${options(
     s.periods.map((p) => [p.id, `${p.start} · ${p.days} days`]),
     s.active,
-  )}</select></label><button id="newperiod" ${manager() ? "" : "disabled"}>New period</button><button id="fill" ${manager() ? "" : "disabled"}>Fill schedule</button><button id="request">Time off / swap request</button><button id="csv">Export CSV</button><button id="print">Print sheet</button><button id="publish" ${manager() ? "" : "disabled"}>Publish roster</button><input id="search" aria-label="Find a nurse" placeholder="Find a nurse" value="${esc(search)}"></div><section class="paper-sheet"><div class="sheet-title"><h1>PEDIATRIC UNIT NURSING WORK SCHEDULE</h1><p>${fmt(date(p, 0), { month: "long", day: "numeric", year: "numeric" })} to ${fmt(date(p, p.days - 1), { month: "long", day: "numeric", year: "numeric" })}</p><p>${p.days} days · ${payCount} × 14-day pay periods · 80h regular per pay period · <strong>${p.status.toUpperCase()}</strong></p></div><div class="sheet-help">Yellow: working · /: off · c: charge · *: charge qualified</div><div class="table-scroll"><table class="roster paper-grid" aria-label="Day shift schedule">${cols}${headers("DAY SHIFT")}<tbody>${rows(visible.filter((n) => group(n) === "day"))}</tbody></table><table class="roster paper-grid night-section" aria-label="Night shift schedule">${cols}${headers("NIGHT SHIFT")}<tbody>${rows(visible.filter((n) => group(n) === "night"))}</tbody></table><table class="roster paper-grid coverage-table" aria-label="Daily coverage validation">${cols}<tbody>${coverageRows}</tbody></table></div><div class="sheet-notes"><div><strong>SHIFT KEY</strong><p>${Object.entries(
+  )}</select></label><button id="newperiod" ${manager() ? "" : "disabled"}>New period</button><button id="fill" ${manager() ? "" : "disabled"}>Fill schedule</button><button id="next" ${manager() ? "" : "disabled"}>Simulate next 28 days</button><button id="request">Time off / swap request</button><button id="csv">Export CSV</button><button id="print">Print sheet</button><button id="publish" ${manager() ? "" : "disabled"}>Publish roster</button><input id="search" aria-label="Find a nurse" placeholder="Find a nurse" value="${esc(search)}"></div><section class="paper-sheet"><div class="sheet-title"><h1>PEDIATRIC UNIT NURSING WORK SCHEDULE</h1><p>${fmt(date(p, 0), { month: "long", day: "numeric", year: "numeric" })} to ${fmt(date(p, p.days - 1), { month: "long", day: "numeric", year: "numeric" })}</p><p>${p.days} days · ${payCount} × 14-day pay periods · 80h regular per pay period · <strong>${p.status.toUpperCase()}</strong></p></div><div class="sheet-help">/: no work · Yellow: working · c: charge · *: charge qualified</div><div class="table-scroll"><table class="roster paper-grid" aria-label="Day shift schedule">${cols}${headers("DAY SHIFT")}<tbody>${rows(visible.filter((n) => group(n) === "day"))}</tbody></table><table class="roster paper-grid night-section" aria-label="Night shift schedule">${cols}${headers("NIGHT SHIFT")}<tbody>${rows(visible.filter((n) => group(n) === "night"))}</tbody></table><table class="roster paper-grid coverage-table" aria-label="Daily coverage validation">${cols}<tbody>${coverageRows}</tbody></table></div><div class="sheet-notes"><div><strong>SHIFT KEY</strong><p>${Object.entries(
     s.shifts,
   )
     .filter(([code]) => code !== "OFF")
@@ -322,6 +323,7 @@ function holidayTable() {
         requests = s.requests.filter(
           (r) =>
             r.staff === n.id &&
+            r.period === s.active &&
             r.type === "R" &&
             s.periods.some(
               (p) =>
@@ -371,7 +373,7 @@ function settings() {
   )
     .map(
       ([code, x]) =>
-        `<button data-shift="${code}" ${manager() ? "" : "disabled"}><strong>${esc(code)}</strong><div>${esc(x.label)}<small>${x.start ? x.start + "–" + x.end : "No worked hours"} · ${x.hours}h${x.coverage ? " · full " + x.coverage : " "}</small></div><span>Edit</span></button>`,
+        `<button data-shift="${code}" ${manager() && code !== "OFF" ? "" : "disabled"}><strong>${esc(code)}</strong><div>${esc(x.label)}<small>${x.start ? x.start + "–" + x.end : "No worked hours"} · ${x.hours}h${x.coverage ? " · " + x.coverage : " "}</small></div><span>${code === "OFF" ? "" : "Edit"}</span></button>`,
     )
     .join("")}</div></section>`;
 }
@@ -379,6 +381,11 @@ function bind() {
   const on = (id, fn) => {
     if ($(id)) $(id).onclick = fn;
   };
+  on("#next", () => {
+    payWindow = 0;
+    const next = simulateNextPeriod(s);
+    commit(next, "Simulated next 28 days");
+  });
   on("#fill", () => {
     commit(fillRoster(s), "Filled schedule");
   });
@@ -510,7 +517,7 @@ function bind() {
           `<p>${fmt(date(period(s), +d))}</p><label>Shift<select name="code">${options(
             Object.entries(s.shifts).map(([k, v]) => [
               k,
-              `${k} · ${v.label}${v.start ? " " + v.start + "–" + v.end : ""}`,
+              `${k === "OFF" ? "/" : k} · ${v.label}${v.start ? " " + v.start + "–" + v.end : ""}`,
             ]),
             c.code,
           )}</select></label><label class="check"><input name="charge" type="checkbox" ${c.charge ? "checked" : ""}> Assign as charge nurse</label><button class="primary">Save assignment</button>`,

@@ -108,7 +108,7 @@ test("authenticated API enforces roles, audit, version conflicts, CSRF and persi
     });
     assert.equal((await call("state", "PUT", n, nurse)).status, 200);
     const history = (await call("audit", "GET", null, cookie)).data;
-    assert.equal(history.length, 2);
+    assert.equal(history.filter((h) => h.actor !== "System").length, 2);
     assert.equal(history[0].actor, "nurse1");
     assert.equal(
       (await call("state", "GET", null, cookie)).data.state.staff[0].pto,
