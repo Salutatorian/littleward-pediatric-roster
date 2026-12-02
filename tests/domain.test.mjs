@@ -12,7 +12,54 @@ import {
   simulateNextPeriod,
   checkState,
   weeklyStats,
+  addCalendarMonths,
+  earliestRODate,
+  createRequest,
+  assertRONotice,
 } from "../public/domain.mjs";
+test("RO notice is a calendar month in the local timezone, including month ends", () => {
+  const s = seed(1);
+  assert.equal(earliestRODate(s, "2026-12-01T15:00:00Z"), "2027-01-02");
+  assert.equal(addCalendarMonths("2027-01-31"), "2027-02-28");
+  assert.equal(addCalendarMonths("2028-01-31"), "2028-02-29");
+});
+test("RO creation rejects short notice and accepts exactly one month", () => {
+  const s = seed(1),
+    data = { staff: "n1", type: "R", day: 26, end: 26 };
+  assert.throws(
+    () => createRequest(s, data, "2026-12-02T00:00:00Z"),
+    /Earliest date: 2027-01-02/,
+  );
+  const next = createRequest(
+    s,
+    { ...data, day: 27, end: 27 },
+    "2026-12-02T00:00:00Z",
+  );
+  assert.equal(next.requests.at(-1).status, "Pending");
+  const approved = approveRequest(next, next.requests.at(-1).id, true);
+  assert.equal(approved.requests.at(-1).status, "Approved");
+});
+test("approval uses the recorded submission date rather than the approval date", () => {
+  const s = seed(1),
+    r = {
+      id: "notice-request",
+      period: s.active,
+      staff: "n1",
+      type: "R",
+      day: 19,
+      end: 19,
+      status: "Pending",
+      submittedAt: "2026-11-20T00:00:00Z",
+    };
+  assert.doesNotThrow(() => assertRONotice(s, r));
+  s.requests.push(r);
+  assert.equal(
+    approveRequest(s, r.id, true).requests.at(-1).status,
+    "Approved",
+  );
+  r.submittedAt = "2026-12-02T00:00:00Z";
+  assert.throws(() => approveRequest(s, r.id, true), /calendar month/);
+});
 test("prepared rosters and their successors start on Sunday", () => {
   const s = migrateStaffing(seed(1));
   assert.equal(s.periods[0].start, "2026-12-06");

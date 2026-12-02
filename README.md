@@ -32,11 +32,17 @@ Coverage is measured across every part of each day/night window. Partial shifts 
 ## Start on Windows 11
 
 1. Install Node.js 24 LTS.
-2. Double-click Start-Littleward.cmd. On first launch choose a manager password of at least 12 characters.
-3. Open http://localhost:4173. Device-local mode works immediately. To use the shared backend select Connect team and sign in as manager with your password.
+2. Double-click Start-Scheduler.cmd, then open http://localhost:4173. On first launch create your manager account in the browser with a password of at least 12 characters.
+3. Sign in to the local team server to share the board. Nurses on the same network use this computer's local network address on port 4173 and their own nurse login. Windows may require allowing Node on your private network. Keep the computer and server running.
 4. The manager account dialog can create nurse logins linked to staff. Nurses can read schedules and submit their own requests. Managers edit and approve.
 
-No dependency install is needed to run the server. It uses built-in Node HTTP, crypto and SQLite; Node may show an experimental SQLite warning. Keep the server window open. It binds to this computer only by default.
+No dependency install is needed to run the server. It uses built-in Node HTTP, crypto and SQLite; Node may show an experimental SQLite warning. The launcher enables local network access. Running node server.mjs directly binds to this computer only by default. First manager setup is restricted to localhost on the server computer. Plain HTTP local network access does not provide transport encryption; use HTTPS before any remote deployment. The installable offline PWA works on localhost or HTTPS.
+
+## RO board and notice
+
+Requests shows every nurse's RO, dates, original receipt date and status. In the local team server, signed-in nurses see one shared board; new submissions appear automatically while the board is open. Device-only drafts stay in that browser.
+
+New RO needs at least one calendar month's notice, and dates within the next 29 days are locked. The earliest allowed date also stays beyond that locked window in shorter months. Nurses can edit or withdraw only their own pending RO outside the lock; changes must still satisfy notice. Managers approve or decline requests. Approved RO inside the lock cannot be changed into working assignments. The server records submission and modification times and rejects client backdating. Existing approved records without an original receipt date are preserved and marked Not recorded; managers must record a valid original receipt before approving an undated pending request. Seed holiday requests are fictional examples.
 
 ## Offline and shared access
 

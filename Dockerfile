@@ -1,6 +1,6 @@
 FROM node:24-alpine
 WORKDIR /app
-COPY package.json server.mjs ./
+COPY package.json server.mjs request-policy.mjs ./
 COPY public ./public
 RUN mkdir /app/data && chown -R node:node /app
 USER node

@@ -820,3 +820,33 @@ dialog p {
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
+
+.ro-board {
+  margin-bottom: 16px;
+}
+.ro-table {
+  width: 100%;
+  min-width: 650px;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+.ro-table th,
+.ro-table td {
+  border: 1px solid #888;
+  padding: 9px;
+  text-align: left;
+}
+.ro-table thead th {
+  background: #eee;
+}
+.ro-table tbody th {
+  font-weight: normal;
+}
+.ro-table small {
+  display: block;
+  color: #555;
+  font-size: 0.75rem;
+}
+.ro-table button {
+  margin: 2px;
+}

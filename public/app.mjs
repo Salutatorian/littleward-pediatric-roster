@@ -13,6 +13,14 @@ import {
   migrateStaffing,
   fillRoster,
   simulateNextPeriod,
+  localDate,
+  earliestRODate,
+  freezeUntil,
+  roIsLocked,
+  createRequest,
+  editRORequest,
+  withdrawRORequest,
+  recordROReceivedDate,
   weeklyStats,
   paidHours,
 } from "./domain.mjs";
@@ -106,6 +114,7 @@ async function api(path, options = {}) {
 }
 async function sync() {
   if (mode !== "shared" || syncing || conflict || !navigator.onLine) return;
+  const selectedPeriod = s.active;
   syncing = true;
   try {
     user = await api("me");
@@ -127,14 +136,20 @@ async function sync() {
       cache = { ...(await api("state")), dirty: false };
     }
     s = cache.state;
+    if (s.periods.some((p) => p.id === selectedPeriod)) {
+      s.active = selectedPeriod;
+      cache.state = s;
+    }
     persist();
     render();
+    startLiveUpdates();
   } catch (e) {
     if (e.status === 409) {
       conflict = e.data;
       showConflict();
     } else if (e.status === 401) {
       user = null;
+      stopLiveUpdates();
       render();
     } else toast("Changes saved on this device. Sync paused: " + e.message);
   } finally {
@@ -228,6 +243,7 @@ function render() {
   $("#account").onclick = account;
   $("#install").onclick = () => installPrompt?.prompt();
   bind();
+  bindROBoard();
   if ($("#print")) $("#print").onclick = () => window.print();
 }
 function roster(p, v) {
@@ -307,9 +323,10 @@ function roster(p, v) {
 }
 
 function requests() {
-  return `<section class="panel"><div class="panel-heading"><div><span class="eyebrow">APPROVAL QUEUE</span><h2>Requests & swaps</h2></div><button id="request" class="primary">New request</button></div><div class="cards">${
-    s.requests.length
+  return `${roBoard()}<section class="panel"><div class="panel-heading"><div><span class="eyebrow">APPROVAL QUEUE</span><h2>Requests & swaps</h2></div></div><div class="cards">${
+    s.requests.filter((r) => r.type !== "R").length
       ? s.requests
+          .filter((r) => r.type !== "R")
           .slice()
           .reverse()
           .map(
@@ -756,46 +773,244 @@ function bind() {
       }),
   );
 }
-function requestForm() {
-  const p = period(s);
+function requestRange(r) {
+  const p = s.periods.find((p) => p.id === r.period);
+  if (!p) return "";
+  const from = date(p, r.day).toISOString().slice(0, 10),
+    to = date(p, r.end ?? r.day)
+      .toISOString()
+      .slice(0, 10);
+  return from === to ? from : from + " – " + to;
+}
+function roBoard() {
+  const rows = s.requests
+    .filter((r) => r.type === "R")
+    .slice()
+    .sort((a, b) =>
+      (a.modifiedAt || a.submittedAt || "9999").localeCompare(
+        b.modifiedAt || b.submittedAt || "9999",
+      ),
+    );
+  return `<section class="panel ro-board"><div class="panel-heading"><h2>Team RO board</h2><button id="request" class="primary">New request</button></div><p class="notice">RO: at least ${s.settings.roNoticeMonths ?? 1} calendar month in advance. Earliest new date: <strong>${earliestRODate(s)}</strong>. Changes through <strong>${freezeUntil()}</strong> are locked.</p><p class="inset">${mode === "shared" ? "Visible to all signed-in nurses." : "Device-only draft. Sign in to the local team server to share requests."}</p><div class="table-scroll"><table class="ro-table"><thead><tr><th>Nurse</th><th>Requested dates</th><th>Received</th><th>Status</th><th>Changes</th></tr></thead><tbody>${
+    rows
+      .map((r) => {
+        const mine = manager() || user?.staff === r.staff,
+          open = !roIsLocked(s, r),
+          editable = mine && r.status === "Pending" && open;
+        return `<tr data-ro="${r.id}"><th>${esc(s.staff.find((n) => n.id === r.staff)?.name)}</th><td>${esc(requestRange(r))}</td><td>${r.submittedAt ? localDate(r.submittedAt) : "Not recorded"}${r.modifiedAt ? `<small>Updated ${localDate(r.modifiedAt)}</small>` : ""}</td><td>${esc(r.status)}</td><td>${editable ? `<button data-edit-ro="${r.id}">Edit</button> <button data-withdraw-ro="${r.id}">Withdraw</button>` : open ? "Read only" : "Locked · next 29 days"}${manager() && !r.submittedAt ? ` <button data-received-ro="${r.id}">Record received date</button>` : ""}${manager() && r.status === "Pending" ? ` <button data-approve="${r.id}">Approve</button> <button data-decline="${r.id}">Decline</button>` : ""}</td></tr>`;
+      })
+      .join("") || '<tr><td colspan="5">No RO requests.</td></tr>'
+  }</tbody></table></div></section>`;
+}
+function roDateEditor(id) {
+  const r = s.requests.find((r) => r.id === id),
+    p = s.periods.find((p) => p.id === r.period);
   openModal(
-    "Time off or shift swap",
-    `<label>Team member<select name="staff" ${user?.role === "nurse" ? "disabled" : ""}>${staffOptions()}</select></label><label>Request type<select name="type">${options(
-      [
-        ["R", "R · Requested off"],
-        ["PTO", "Vacation / PTO"],
-        ["HO", "HO · Holiday off"],
-        ["ML", "ML · Maternity leave"],
-        ["CL", "CL · Compassionate leave"],
-        ["Swap", "Swap shifts on one day"],
-      ],
-    )}</select></label><div class="form-grid"><label>From day<input name="day" type="number" value="1" min="1" max="${p.days}" required></label><label>Through day<input name="end" type="number" value="1" min="1" max="${p.days}" required></label><label>PTO debit hours (PTO only)<input name="hours" type="number" value="8" min="0.25" max="1000" step="0.25" required></label></div><label>Swap with (swap only)<select name="other">${staffOptions()}</select></label><p>Requests affect the roster only after approval. Swaps exchange that day's assignments and charge designation. The manager confirms both nurses agree before approval. Do not enter medical or patient details.</p><button class="primary">Submit request</button>`,
+    "Edit RO request",
+    `<label>Schedule<select name="period">${options(
+      s.periods.map((p) => [p.id, p.start + " · " + p.days + " days"]),
+      r.period,
+    )}</select></label><div class="form-grid"><label>From date<input name="startDate" type="date" value="${date(p, r.day).toISOString().slice(0, 10)}" required></label><label>Through date<input name="endDate" type="date" value="${date(p, r.end).toISOString().slice(0, 10)}" required></label></div><p>Changing dates restarts the notice period. Dates in the next 29 days are locked.</p><button class="primary">Save RO dates</button>`,
     (f) => {
-      const id = user?.role === "nurse" ? user.staff : f.staff,
-        day = +f.day - 1,
-        end = +f.end - 1;
-      if (end < day) throw Error("End day must follow start day");
-      if (f.type === "Swap" && id === f.other)
-        throw Error("Choose a different nurse");
-      const next = copy(s);
-      next.requests.push({
-        id: uid(),
-        period: p.id,
-        staff: id,
-        type: f.type,
-        day,
-        end: f.type === "Swap" ? day : end,
-        hours: +f.hours,
-        other: f.other,
-        expected: [cell(p, id, day).code, cell(p, f.other, day).code],
-        status: "Pending",
-      });
-      commit(next, "Submitted " + f.type + " request");
+      const target = s.periods.find((p) => p.id === f.period),
+        from = Math.round(
+          (Date.parse(f.startDate) - Date.parse(target.start)) / 86400000,
+        ),
+        to = Math.round(
+          (Date.parse(f.endDate) - Date.parse(target.start)) / 86400000,
+        );
+      commit(
+        editRORequest(
+          s,
+          id,
+          { period: target.id, day: from, end: to },
+          user || { role: "manager" },
+        ),
+        "Changed RO dates",
+      );
       $("#modal").close();
     },
   );
 }
-function account() {
+function bindROBoard() {
+  document
+    .querySelectorAll("[data-edit-ro]")
+    .forEach((b) => (b.onclick = () => roDateEditor(b.dataset.editRo)));
+  document.querySelectorAll("[data-withdraw-ro]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        try {
+          commit(
+            withdrawRORequest(
+              s,
+              b.dataset.withdrawRo,
+              user || { role: "manager" },
+            ),
+            "Withdrew RO request",
+          );
+        } catch (e) {
+          toast(e.message);
+        }
+      }),
+  );
+  document.querySelectorAll("[data-received-ro]").forEach(
+    (b) =>
+      (b.onclick = () =>
+        openModal(
+          "Record original received date",
+          `<label>Original received date<input name="received" type="date" max="${localDate()}" required></label><button class="primary">Record date</button>`,
+          (f) => {
+            commit(
+              recordROReceivedDate(s, b.dataset.receivedRo, f.received),
+              "Recorded RO received date " + f.received,
+            );
+            $("#modal").close();
+          },
+        )),
+  );
+}
+function requestForm() {
+  const p = period(s),
+    first = earliestRODate(s),
+    last = date(p, p.days - 1)
+      .toISOString()
+      .slice(0, 10),
+    initial = first > p.start ? first : p.start;
+  openModal(
+    "Time off or shift swap",
+    `<label>Team member<select name="staff" ${user?.role === "nurse" ? "disabled" : ""}>${staffOptions()}</select></label><label>Schedule<select name="period">${options(
+      s.periods.map((p) => [p.id, p.start + " · " + p.days + " days"]),
+      p.id,
+    )}</select></label><label>Request type<select name="type">${options([
+      ["R", "RO / R · Requested off"],
+      ["PTO", "Vacation / PTO"],
+      ["HO", "HO · Holiday off"],
+      ["ML", "ML · Maternity leave"],
+      ["CL", "CL · Compassionate leave"],
+      ["Swap", "Swap shifts on one date"],
+    ])}</select></label><p id="noticehint">RO: one calendar month in advance. Earliest: ${first}.</p><div class="form-grid"><label>From date<input name="startDate" type="date" min="${initial}" max="${last}" value="${initial <= last ? initial : ""}" required></label><label>Through date<input name="endDate" type="date" min="${initial}" max="${last}" value="${initial <= last ? initial : ""}" required></label><label>PTO debit hours (PTO only)<input name="hours" type="number" value="8" min="0.25" max="1000" step="0.25" required></label></div><label>Swap with (swap only)<select name="other">${staffOptions()}</select></label><p>Requests are visible on the team board after submission. Manager approval is required before the roster changes.</p><button class="primary">Submit request</button>`,
+    (f) => {
+      const target = s.periods.find((p) => p.id === f.period),
+        day = Math.round(
+          (Date.parse(f.startDate) - Date.parse(target.start)) / 86400000,
+        ),
+        end = Math.round(
+          (Date.parse(f.endDate) - Date.parse(target.start)) / 86400000,
+        ),
+        id = user?.role === "nurse" ? user.staff : f.staff;
+      if (end < day) throw Error("End date must follow start date");
+      if (f.type === "Swap" && id === f.other)
+        throw Error("Choose a different nurse");
+      if (
+        user?.role === "nurse" &&
+        f.type === "Swap" &&
+        f.startDate <= freezeUntil()
+      )
+        throw Error("Schedule changes are locked within the next 29 days");
+      commit(
+        createRequest(s, {
+          staff: id,
+          period: target.id,
+          type: f.type,
+          day,
+          end,
+          hours: +f.hours,
+          other: f.other,
+        }),
+        "Submitted " + (f.type === "R" ? "RO" : f.type) + " request",
+      );
+      $("#modal").close();
+    },
+  );
+  const setDates = () => {
+    const form = $("#form"),
+      target = s.periods.find((p) => p.id === form.elements.period.value),
+      type = form.elements.type.value,
+      deadline =
+        type === "R"
+          ? earliestRODate(s)
+          : type === "Swap" && user?.role === "nurse"
+            ? earliestRODate(s)
+            : target.start,
+      min = deadline > target.start ? deadline : target.start,
+      max = date(target, target.days - 1)
+        .toISOString()
+        .slice(0, 10);
+    for (const key of ["startDate", "endDate"]) {
+      const input = form.elements[key];
+      input.min = min;
+      input.max = max;
+      input.value = min <= max ? min : "";
+    }
+    $("#noticehint").textContent =
+      type === "R"
+        ? `RO needs at least ${s.settings.roNoticeMonths ?? 1} calendar month of notice. Earliest: ${deadline}.${min > max ? " Select a later schedule." : ""}`
+        : type === "Swap" && user?.role === "nurse"
+          ? `Changes through ${freezeUntil()} are locked.`
+          : "Manager approval required.";
+  };
+  $("#form").elements.type.onchange = setDates;
+  $("#form").elements.period.onchange = setDates;
+  setDates();
+}
+let liveEvents = null;
+function startLiveUpdates() {
+  if (mode !== "shared" || !user || liveEvents) return;
+  liveEvents = new EventSource("/api/events");
+  liveEvents.onmessage = () => {
+    if (!$("#modal").open) sync();
+  };
+  liveEvents.onerror = () => {};
+}
+function stopLiveUpdates() {
+  liveEvents?.close();
+  liveEvents = null;
+}
+function setupLocalAccount() {
+  openModal(
+    "Create local manager account",
+    '<label>Manager username<input value="manager" disabled></label><label>Password<input name="password" type="password" minlength="12" autocomplete="new-password" required></label><label>Confirm password<input name="confirm" type="password" minlength="12" autocomplete="new-password" required></label><button class="primary">Create account</button>',
+    async (f) => {
+      try {
+        if (f.password !== f.confirm) throw Error("Passwords do not match");
+        await api("setup", {
+          method: "POST",
+          body: JSON.stringify({ password: f.password }),
+        });
+        user = await api("login", {
+          method: "POST",
+          body: JSON.stringify({ username: "manager", password: f.password }),
+        });
+        mode = "shared";
+        localStorage.setItem("lw-mode", mode);
+        cache = read("lw-shared", { state: seed(), version: 0, dirty: false });
+        s = cache.state;
+        $("#modal").close();
+        await sync();
+        startLiveUpdates();
+      } catch (e) {
+        toast(e.message);
+      }
+    },
+  );
+}
+
+async function account() {
+  try {
+    const status = await api("setup-status");
+    if (status.required) {
+      if (status.canSetup) {
+        setupLocalAccount();
+        return;
+      }
+      throw Error("Manager must complete setup on the server computer");
+    }
+  } catch (e) {
+    if (e.message.includes("Manager must")) {
+      toast(e.message);
+      return;
+    }
+  }
   openModal(
     "Team connection",
     `<p>Current mode: <strong>${mode}</strong>${user ? " · " + esc(user.name) : ""}</p>${!user ? '<label>Username<input name="username" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">Sign in to shared workspace</button>' : '<button type="button" id="logout">Sign out</button>'}<div class="actions"><button type="button" id="local">Use local workspace</button>${user?.role === "manager" ? '<button type="button" id="adduser">Add nurse login</button>' : ""}</div>`,
@@ -819,6 +1034,7 @@ function account() {
     },
   );
   $("#local").onclick = () => {
+    stopLiveUpdates();
     mode = "local";
     user = null;
     conflict = null;
@@ -832,6 +1048,7 @@ function account() {
   };
   if ($("#logout"))
     $("#logout").onclick = async () => {
+      stopLiveUpdates();
       await api("logout", { method: "POST" });
       user = null;
       $("#modal").close();
@@ -885,6 +1102,13 @@ if ("serviceWorker" in navigator)
     })
     .catch(() => {});
 render();
+fetch("/api/setup-status")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((status) => {
+    if (status?.required && status.canSetup && !$("#modal").open)
+      setupLocalAccount();
+  })
+  .catch(() => {});
 if (mode === "shared") sync();
 setInterval(() => {
   if (document.visibilityState === "visible" && !$("#modal").open) sync();

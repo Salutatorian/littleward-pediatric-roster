@@ -1,4 +1,107 @@
 import { test, expect } from "@playwright/test";
+test("RO form shows the month notice rule and records an eligible request on the board", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2026-12-03T00:00:00Z"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Time off / swap request" }).click();
+  const option = await page
+    .locator('select[name="period"] option')
+    .filter({ hasText: "2027-01-03" })
+    .getAttribute("value");
+  await page.locator('select[name="period"]').selectOption(option);
+  await expect(page.locator('input[name="startDate"]')).toHaveAttribute(
+    "min",
+    "2027-01-03",
+  );
+  await page.locator('input[name="startDate"]').fill("2027-01-03");
+  await page.locator('input[name="endDate"]').fill("2027-01-03");
+  await page.getByRole("button", { name: "Submit request" }).click();
+  await page.locator('[data-view="Requests"]').click();
+  await expect(page.locator(".ro-table")).toContainText("2027-01-03");
+  await expect(page.locator(".ro-table")).toContainText("Pending");
+});
+test("a nurse submission is visible live on the signed-in manager RO board", async ({
+  browser,
+}) => {
+  const manager = await browser.newContext(),
+    nurse = await browser.newContext();
+  try {
+    expect(
+      (
+        await manager.request.post("http://localhost:4192/api/login", {
+          data: { username: "manager", password: "browser-test-password-only" },
+        })
+      ).status(),
+    ).toBe(200);
+    const created = await manager.request.post(
+      "http://localhost:4192/api/users",
+      {
+        data: {
+          username: "board-nurse",
+          password: "board-nurse-password-12",
+          staff: "n1",
+        },
+      },
+    );
+    expect([201, 400]).toContain(created.status());
+    if (created.status() === 400)
+      expect((await created.json()).error).toMatch(/UNIQUE/);
+    const snap = await (
+      await manager.request.get("http://localhost:4192/api/state")
+    ).json();
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() + 45);
+    d.setUTCDate(d.getUTCDate() + ((7 - d.getUTCDay()) % 7));
+    const start = d.toISOString().slice(0, 10),
+      id = "ro-live-" + Date.now();
+    snap.state.periods.push({
+      id,
+      start,
+      days: 28,
+      status: "Draft",
+      cells: {},
+    });
+    expect(
+      (
+        await manager.request.put("http://localhost:4192/api/state", {
+          data: snap,
+        })
+      ).status(),
+    ).toBe(200);
+    expect(
+      (
+        await nurse.request.post("http://localhost:4192/api/login", {
+          data: {
+            username: "board-nurse",
+            password: "board-nurse-password-12",
+          },
+        })
+      ).status(),
+    ).toBe(200);
+    for (const context of [manager, nurse])
+      await context.addInitScript(() =>
+        localStorage.setItem("lw-mode", "shared"),
+      );
+    const mp = await manager.newPage(),
+      np = await nurse.newPage();
+    await mp.goto("http://localhost:4192/");
+    await np.goto("http://localhost:4192/");
+    await expect(mp.locator(".connection")).toHaveText("Shared workspace");
+    await expect(np.locator(".connection")).toHaveText("Shared workspace");
+    await mp.locator('[data-view="Requests"]').click();
+    await np.getByRole("button", { name: "Time off / swap request" }).click();
+    await np.locator('select[name="period"]').selectOption(id);
+    await np.getByRole("button", { name: "Submit request" }).click();
+    await expect(mp.locator(".ro-table")).toContainText(start, {
+      timeout: 15000,
+    });
+    await expect(mp.locator(".ro-table")).toContainText("Pending");
+  } finally {
+    await manager.close();
+    await nurse.close();
+  }
+});
 test("only supplied short-shift clocks are listed and manager-defined shifts stay editable", async ({
   page,
 }) => {

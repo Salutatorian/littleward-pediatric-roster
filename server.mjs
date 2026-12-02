@@ -1,4 +1,5 @@
 import http from "node:http";
+import { authorizeRequestUpdate } from "./request-policy.mjs";
 import { DatabaseSync } from "node:sqlite";
 import {
   randomBytes,
@@ -89,6 +90,10 @@ const snapshot = () => {
   return { version: r.version, state: JSON.parse(r.body) };
 };
 const attempts = new Map();
+const subscribers = new Set();
+const isLoopback = (req) =>
+  ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress) &&
+  /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.headers.host || "");
 http
   .createServer(async (req, res) => {
     try {
@@ -116,6 +121,21 @@ http
           }
           body = JSON.parse(raw || "{}");
         }
+        if (url.pathname === "/api/setup-status" && req.method === "GET")
+          return json(res, 200, {
+            required: !db.prepare("SELECT name FROM users LIMIT 1").get(),
+            canSetup: isLoopback(req),
+          });
+        if (url.pathname === "/api/setup" && req.method === "POST") {
+          if (!isLoopback(req))
+            return json(res, 403, {
+              error: "Manager setup must be completed on this computer",
+            });
+          if (db.prepare("SELECT name FROM users LIMIT 1").get())
+            return json(res, 409, { error: "Manager account already exists" });
+          addUser("manager", body.password, "manager", null);
+          return json(res, 201, { ok: true });
+        }
         if (url.pathname === "/api/login" && req.method === "POST") {
           const ip = req.socket.remoteAddress,
             rate = attempts.get(ip) || { count: 0, until: Date.now() + 600000 };
@@ -138,8 +158,7 @@ http
           );
           if (!u || !timingSafeEqual(hash, Buffer.from(u.hash, "hex")))
             return json(res, 401, {
-              error:
-                "Invalid credentials. First launch requires ADMIN_PASSWORD.",
+              error: "Username or password is incorrect.",
             });
           rate.count = 0;
           const token = randomBytes(32).toString("hex");
@@ -166,6 +185,26 @@ http
             .get(createHash("sha256").update(token).digest("hex"), Date.now());
         if (!session)
           return json(res, 401, { error: "Sign in to shared workspace" });
+        if (url.pathname === "/api/events" && req.method === "GET") {
+          res.writeHead(200, {
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            Connection: "keep-alive",
+          });
+          res.write(
+            "data: " + JSON.stringify({ version: snapshot().version }) + "\n\n",
+          );
+          subscribers.add(res);
+          const heartbeat = setInterval(() => {
+            res.write(": keepalive\n\n");
+          }, 25000);
+          heartbeat.unref();
+          req.on("close", () => {
+            clearInterval(heartbeat);
+            subscribers.delete(res);
+          });
+          return;
+        }
         if (url.pathname === "/api/me") return json(res, 200, session);
         if (url.pathname === "/api/logout") {
           db.prepare("DELETE FROM sessions WHERE token=?").run(
@@ -182,6 +221,17 @@ http
         if (url.pathname === "/api/state" && req.method === "PUT") {
           const old = snapshot();
           if (body.version !== old.version) return json(res, 409, old);
+          try {
+            body.state = authorizeRequestUpdate(old.state, body.state, session);
+          } catch (e) {
+            return json(
+              res,
+              session.role !== "manager" && !e.message.startsWith("RO requires")
+                ? 403
+                : 400,
+              { error: e.message },
+            );
+          }
           checkState(body.state);
           for (const p of body.state.periods)
             if (
@@ -191,26 +241,6 @@ http
               throw Error(
                 "Published roster fails coverage or pay-period hour validation",
               );
-          if (session.role !== "manager") {
-            const a = structuredClone(old.state),
-              b = structuredClone(body.state);
-            delete a.requests;
-            delete b.requests;
-            delete a.history;
-            delete b.history;
-            const before = old.state.requests,
-              after = body.state.requests;
-            if (
-              JSON.stringify(a) !== JSON.stringify(b) ||
-              after.length !== before.length + 1 ||
-              JSON.stringify(after.slice(0, -1)) !== JSON.stringify(before) ||
-              after.at(-1).staff !== session.staff ||
-              after.at(-1).status !== "Pending"
-            )
-              return json(res, 403, {
-                error: "Nurses can submit only their own requests",
-              });
-          }
           const entry = {
             at: new Date().toISOString(),
             actor: session.name,
@@ -241,6 +271,10 @@ http
             db.exec("ROLLBACK");
             throw e;
           }
+          for (const client of subscribers)
+            client.write(
+              "data: " + JSON.stringify({ version: old.version + 1 }) + "\n\n",
+            );
           return json(res, 200, snapshot());
         }
         if (

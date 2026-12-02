@@ -40,6 +40,12 @@ test("authenticated API enforces roles, audit, version conflicts, CSRF and persi
       };
     };
     assert.equal((await call("state")).status, 401);
+    assert.equal((await call("setup-status")).data.required, false);
+    assert.equal(
+      (await call("setup", "POST", { password: "not-the-setup-password" }))
+        .status,
+      409,
+    );
     const login = await call("login", "POST", {
       username: "manager",
       password: "test-password-at-least-12",
@@ -63,6 +69,18 @@ test("authenticated API enforces roles, audit, version conflicts, CSRF and persi
     );
     const snap = (await call("state", "GET", null, cookie)).data;
     snap.state.staff[0].pto = 72;
+    const futureDate = new Date();
+    futureDate.setUTCDate(futureDate.getUTCDate() + 45);
+    futureDate.setUTCDate(
+      futureDate.getUTCDate() + ((7 - futureDate.getUTCDay()) % 7),
+    );
+    snap.state.periods.push({
+      id: "future-ro",
+      start: futureDate.toISOString().slice(0, 10),
+      days: 28,
+      status: "Draft",
+      cells: {},
+    });
     assert.equal(
       (
         await call(
@@ -97,16 +115,78 @@ test("authenticated API enforces roles, audit, version conflicts, CSRF and persi
     n.state.staff[0].pto = 999;
     assert.equal((await call("state", "PUT", n, nurse)).status, 403);
     n = (await call("state", "GET", null, nurse)).data;
-    n.state.requests.push({
-      id: "nurse-request",
+    const bad = structuredClone(n);
+    bad.state.requests.push({
+      id: "forged-ro",
       staff: "n1",
-      period: n.state.active,
+      period: bad.state.active,
       type: "R",
       day: 0,
       end: 0,
       status: "Pending",
+      submittedAt: "2020-01-01T00:00:00Z",
     });
-    assert.equal((await call("state", "PUT", n, nurse)).status, 200);
+    const rejected = await call("state", "PUT", bad, nurse);
+    assert.equal(rejected.status, 400);
+    assert.match(rejected.data.error, /calendar month/);
+    const controller = new AbortController();
+    const eventResponse = await fetch("http://localhost:4191/api/events", {
+      headers: { cookie },
+      signal: controller.signal,
+    });
+    assert.equal(eventResponse.status, 200);
+    const reader = eventResponse.body.getReader();
+    await reader.read();
+    n.state.requests.push({
+      id: "nurse-request",
+      staff: "n1",
+      period: "future-ro",
+      type: "R",
+      day: 0,
+      end: 0,
+      status: "Pending",
+      submittedAt: "2020-01-01T00:00:00Z",
+    });
+    const accepted = await call("state", "PUT", n, nurse);
+    assert.equal(accepted.status, 200);
+    assert.ok(
+      Math.abs(
+        Date.now() -
+          new Date(accepted.data.state.requests.at(-1).submittedAt).getTime(),
+      ) < 10000,
+    );
+    const event = await Promise.race([
+      reader.read(),
+      new Promise((_, reject) => {
+        const timer = setTimeout(
+          () => reject(Error("No shared update event")),
+          5000,
+        );
+        timer.unref();
+      }),
+    ]);
+    assert.match(
+      new TextDecoder().decode(event.value),
+      new RegExp('"version":' + accepted.data.version),
+    );
+    controller.abort();
+    await call(
+      "users",
+      "POST",
+      { username: "nurse2", password: "other-nurse-password-12", staff: "n2" },
+      cookie,
+    );
+    const nurse2 = (
+      await call("login", "POST", {
+        username: "nurse2",
+        password: "other-nurse-password-12",
+      })
+    ).cookie;
+    assert.ok(
+      (await call("state", "GET", null, nurse2)).data.state.requests.some(
+        (r) => r.id === "nurse-request",
+      ),
+    );
     const history = (await call("audit", "GET", null, cookie)).data;
     assert.equal(history.filter((h) => h.actor !== "System").length, 2);
     assert.equal(history[0].actor, "nurse1");

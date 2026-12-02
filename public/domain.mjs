@@ -93,6 +93,7 @@ export function seed(randomSeed = randomNumberSeed()) {
       minRestHours: 11,
       weeklyHours: 40,
       weekStartsOn: 0,
+      roNoticeMonths: 1,
       minDaysOff: 3,
       maxConsecutive: 3,
       charge: 1,
@@ -324,6 +325,23 @@ export function editCell(state, id, day, code, charge = false) {
     throw Error("Invalid roster assignment");
   if (charge && (!n.qualified || !s.shifts[code].coverage))
     throw Error("Charge requires a qualified nurse on a full shift");
+  const approved = s.requests.find(
+    (r) =>
+      r.period === p.id &&
+      r.staff === id &&
+      r.type === "R" &&
+      r.status === "Approved" &&
+      r.day <= day &&
+      r.end >= day,
+  );
+  if (approved && s.shifts[code]?.hours && roIsLocked(s, { ...approved, day }))
+    throw Error("Approved RO is locked within the next 29 days");
+  if (code === "R" && !approved) {
+    const next = createRequest(s, { staff: id, type: "R", day, end: day });
+    const request = next.requests.at(-1);
+    request.status = "Approved";
+    s.requests.push(request);
+  }
   p.cells[`${id}:${day}`] = {
     code,
     charge,
@@ -341,6 +359,7 @@ export function approveRequest(state, id, approve) {
     r.status = "Declined";
     return s;
   }
+  if (r.type === "R") assertRONotice(s, r);
   const p = s.periods.find((p) => p.id === r.period),
     n = s.staff.find((n) => n.id === r.staff);
   if (!p || !n) throw Error("Missing period or staff");
@@ -395,6 +414,13 @@ export function newPeriod(state, start, days, duplicate = false) {
   return s;
 }
 export function checkState(s) {
+  if (
+    s.settings?.roNoticeMonths !== undefined &&
+    (!Number.isInteger(s.settings.roNoticeMonths) ||
+      s.settings.roNoticeMonths < 1 ||
+      s.settings.roNoticeMonths > 12)
+  )
+    throw Error("RO notice must be 1–12 calendar months");
   if (
     s.settings?.maxWeeklyHours !== undefined &&
     (!Number.isFinite(s.settings.maxWeeklyHours) ||
@@ -508,6 +534,12 @@ export function checkState(s) {
     }
   }
   for (const r of s.requests) {
+    if (
+      r.type === "R" &&
+      r.submittedAt &&
+      ["Pending", "Approved"].includes(r.status)
+    )
+      assertRONotice(s, r);
     const p = s.periods.find((p) => p.id === r.period);
     if (
       !p ||
@@ -515,7 +547,7 @@ export function checkState(s) {
       !Number.isInteger(r.day) ||
       r.day < 0 ||
       r.day >= p.days ||
-      !["Pending", "Approved", "Declined"].includes(r.status) ||
+      !["Pending", "Approved", "Declined", "Withdrawn"].includes(r.status) ||
       !["Swap", "PTO", "R", "HO", "ML", "CL"].includes(r.type)
     )
       throw Error("Invalid request");
@@ -609,6 +641,8 @@ export function fillRoster(
             status: "Approved",
             holiday: "Christmas",
             basis: "Worked Thanksgiving",
+            submittedAt: new Date(`${year}-11-20T12:00:00+10:00`).toISOString(),
+            sample: true,
           });
       }
       const n = nurses.find((n) =>
@@ -1488,5 +1522,147 @@ function alignSundayPeriods(state) {
     },
     ...s.history,
   ].slice(0, 500);
+  return s;
+}
+
+export function localDate(at = new Date(), timeZone = "Pacific/Port_Moresby") {
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime()))
+    throw Error("Invalid request received date");
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  return ["year", "month", "day"]
+    .map((key) => parts.find((p) => p.type === key).value)
+    .join("-");
+}
+export function addCalendarMonths(iso, months = 1) {
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(iso) ||
+    !Number.isInteger(months) ||
+    months < 1
+  )
+    throw Error("Invalid notice period");
+  const [year, month, day] = iso.split("-").map(Number),
+    target = new Date(Date.UTC(year, month - 1 + months, 1)),
+    last = new Date(
+      Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0),
+    ).getUTCDate();
+  target.setUTCDate(Math.min(day, last));
+  return target.toISOString().slice(0, 10);
+}
+export function freezeUntil(at = new Date()) {
+  const date = new Date(localDate(at) + "T12:00:00Z");
+  date.setUTCDate(date.getUTCDate() + 29);
+  return date.toISOString().slice(0, 10);
+}
+export function earliestRODate(s, at = new Date()) {
+  const calendar = addCalendarMonths(
+      localDate(at),
+      s.settings.roNoticeMonths ?? 1,
+    ),
+    day30 = new Date(localDate(at) + "T12:00:00Z");
+  day30.setUTCDate(day30.getUTCDate() + 30);
+  return [calendar, day30.toISOString().slice(0, 10)].sort().at(-1);
+}
+export function requestedDate(s, r) {
+  const p = s.periods.find((p) => p.id === r.period);
+  if (!p) throw Error("Missing request period");
+  return dayDate(p, r.day);
+}
+export function roIsLocked(s, r, at = new Date()) {
+  return requestedDate(s, r) <= freezeUntil(at);
+}
+export function assertRONotice(s, r) {
+  if (!["R", "RO"].includes(r.type)) return;
+  if (!r.submittedAt)
+    throw Error(
+      "RO received date is not recorded. Record the original date before approval.",
+    );
+  const p = s.periods.find((p) => p.id === r.period);
+  if (!p) throw Error("Missing request period");
+  const earliest = earliestRODate(s, r.modifiedAt || r.submittedAt),
+    requested = dayDate(p, r.day);
+  if (requested < earliest)
+    throw Error(
+      `RO requires at least ${s.settings.roNoticeMonths ?? 1} calendar month of notice. Earliest date: ${earliest}.`,
+    );
+}
+export function editRORequest(state, id, change, actor, at = new Date()) {
+  const s = copy(state),
+    r = s.requests.find((r) => r.id === id);
+  if (!r || r.type !== "R" || r.status !== "Pending")
+    throw Error("Only pending RO requests can be edited");
+  if (actor?.role !== "manager" && actor?.staff !== r.staff)
+    throw Error("You can edit only your own RO requests");
+  if (roIsLocked(s, r, at))
+    throw Error("RO changes are locked within the next 29 days");
+  Object.assign(r, {
+    period: change.period || r.period,
+    day: change.day,
+    end: change.end,
+    modifiedAt: new Date(at).toISOString(),
+  });
+  if (roIsLocked(s, r, at))
+    throw Error("RO changes are locked within the next 29 days");
+  assertRONotice(s, r);
+  checkState(s);
+  return s;
+}
+export function withdrawRORequest(state, id, actor, at = new Date()) {
+  const s = copy(state),
+    r = s.requests.find((r) => r.id === id);
+  if (!r || r.type !== "R" || r.status !== "Pending")
+    throw Error("Only pending RO requests can be withdrawn");
+  if (actor?.role !== "manager" && actor?.staff !== r.staff)
+    throw Error("You can withdraw only your own RO requests");
+  if (roIsLocked(s, r, at))
+    throw Error("RO changes are locked within the next 29 days");
+  r.status = "Withdrawn";
+  r.withdrawnAt = new Date(at).toISOString();
+  return s;
+}
+export function createRequest(state, data, at = new Date()) {
+  const s = copy(state),
+    p = s.periods.find((p) => p.id === (data.period || s.active)),
+    type = data.type === "RO" ? "R" : data.type;
+  if (!p) throw Error("Missing request period");
+  const r = {
+    id: uid(),
+    period: p.id,
+    staff: data.staff,
+    type,
+    day: data.day,
+    end: type === "Swap" ? data.day : data.end,
+    hours: data.hours,
+    other: data.other,
+    expected:
+      type === "Swap"
+        ? [
+            cell(p, data.staff, data.day).code,
+            cell(p, data.other, data.day).code,
+          ]
+        : undefined,
+    status: "Pending",
+    submittedAt: new Date(at).toISOString(),
+  };
+  assertRONotice(s, r);
+  s.requests.push(r);
+  checkState(s);
+  return s;
+}
+export function recordROReceivedDate(state, id, receivedDate, at = new Date()) {
+  if (receivedDate > localDate(at))
+    throw Error("Received date cannot be in the future");
+  const s = copy(state),
+    r = s.requests.find((r) => r.id === id);
+  if (!r || r.type !== "R" || r.submittedAt)
+    throw Error("Received date cannot be changed");
+  r.submittedAt = new Date(receivedDate + "T12:00:00+10:00").toISOString();
+  r.receivedDateRecorded = true;
+  assertRONotice(s, r);
   return s;
 }
