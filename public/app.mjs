@@ -10,6 +10,7 @@ import {
   newPeriod,
   uid,
   checkState,
+  migrateStaffing,
 } from "./domain.mjs";
 const $ = (s) => document.querySelector(s),
   esc = (s) =>
@@ -42,6 +43,11 @@ function read(key, fallback) {
 }
 let cache = read("lw-" + mode, { state: seed(), version: 0, dirty: false }),
   s = cache.state;
+if (mode === "local") {
+  s = migrateStaffing(s);
+  cache.state = s;
+  persist();
+}
 const date = (p, d) => {
   const x = new Date(p.start + "T12:00:00Z");
   x.setUTCDate(x.getUTCDate() + d);
@@ -378,7 +384,7 @@ function bind() {
   on("#newperiod", () =>
     openModal(
       "Create a scheduling period",
-      `<label>Start date<input name="start" type="date" required></label><label>Days<input name="days" type="number" min="1" max="42" value="28" required></label><p>Default: 28 days = two 14-day pay periods, 80h each.</p><label class="check"><input name="duplicate" type="checkbox"> Reuse working shifts (leave is not copied)</label><button class="primary">Create period</button>`,
+      `<label>Start date<input name="start" type="date" required></label><label>Days<input name="days" type="number" min="1" max="42" value="28" required></label><p>Default: 28 days = two 14-day pay periods, 80h each.</p><label class="check"><input name="duplicate" type="checkbox" checked> Reuse working shifts (leave is not copied)</label><button class="primary">Create period</button>`,
       (f) => {
         payWindow = 0;
         commit(
@@ -685,7 +691,9 @@ function account() {
     conflict = null;
     localStorage.setItem("lw-mode", mode);
     cache = read("lw-local", { state: seed(), version: 0, dirty: false });
-    s = cache.state;
+    s = migrateStaffing(cache.state);
+    cache.state = s;
+    persist();
     $("#modal").close();
     render();
   };

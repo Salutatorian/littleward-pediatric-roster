@@ -1,6 +1,6 @@
 # Nurse Scheduler
 
-A plain sheet-style pediatric nurse scheduling PWA for nine fictional staff, matching a printed work schedule: day/night sections, black grid lines, yellow worked shifts, weekend headers and a bold split between two 14-day pay periods. Roster editing, reusable periods, time-off and shift-swap approvals, PTO balances, charge assignments, validation, CSV export, offline persistence, conflict review, and a real authenticated SQLite backend.
+A plain sheet-style pediatric nurse scheduling PWA for eight fictional staff, matching a printed work schedule: day/night sections, black grid lines, yellow worked shifts, weekend headers and a bold split between two 14-day pay periods. Roster editing, reusable periods, time-off and shift-swap approvals, PTO balances, charge assignments, validation, CSV export, offline persistence, conflict review, and a real authenticated SQLite backend.
 
 ## Start on Windows 11
 
@@ -23,9 +23,9 @@ No npm install is needed to run the app: the server uses Node's built-in HTTP, c
 
 ## Staffing assumptions
 
-- Default: 28-day schedule split into two 14-day pay periods, nine nurses, 80 worked hours each per pay period (160 per schedule), four full day positions and four full night positions daily.
-- **2,688 required hours vs 1,440 available: 1,248 hours short**, using the requested 12-hour planning assumption. More staff, shorter coverage, or changed requirements are necessary. The sheet shows all 28 days together, with PP1 and PP2 hours columns and a landscape print layout. Each 14-day pay period has its own 80-hour validation; total 160 alone cannot hide an imbalance between pay periods. Period length is configurable.
-- Confirmed by the user: **one charge nurse on every shift**. Rules remain configurable.
+- Default: 28-day schedule split into two 14-day pay periods, eight nurses, 80 worked hours each per pay period (160 per schedule), two full day positions and two full night positions daily.
+- **1,344 required hours vs 1,280 available: 64 hours short**, using the requested 12-hour planning assumption. More staff, shorter coverage, or changed requirements are necessary. The sheet shows all 28 days together, with PP1 and PP2 hours columns and a landscape print layout. The example roster assigns two day and two night nurses daily. At 12.5 elapsed hours, seven D/N shifts total 87.5 hours per nurse per pay period, so the example remains a draft with hours flagged. Each 14-day pay period has its own 80-hour validation; total 160 alone cannot hide an imbalance between pay periods. Period length is configurable.
+- Confirmed by the user: **at least two nurses on days and two on nights, with one charge nurse on every shift**. Rules remain configurable.
 - Exact case-sensitive codes: R, HO, D 07:00–19:30, d 07:00–15:30, e 11:00–19:00, e4 11:00–15:15, E4 15:00–19:15, ML, CL.
 - **e4b 15:00–19:30** preserves the conflicting second lowercase e4 definition. It is labeled for confirmation.
 - **N 19:00–07:30** is an added, configurable night shift and needs confirmation.
@@ -77,3 +77,5 @@ npx playwright test
 ```
 
 Tests cover staffing arithmetic, charge qualification, once-only PTO deduction, stale swaps, period reuse, auth, nurse permissions, CSRF, optimistic conflicts, browser editing, mobile layout, and offline persistence. Keep all patient identifiers, clinical notes and medical details out of this app.
+
+The staffing update migrates existing default rosters. Removed ninth-staff records are retained in archivedStaff in JSON backups; unchanged old example schedules are retained in previousSchedules. Edited assignments for the remaining staff are preserved. The migration runs once and leaves later rule edits alone.

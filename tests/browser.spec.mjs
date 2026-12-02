@@ -1,4 +1,42 @@
 import { test, expect } from "@playwright/test";
+test("saved local rosters use eight staff and new coverage without losing edits", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    const { seed } = await import("./domain.mjs");
+    const state = seed();
+    delete state.staffingRevision;
+    state.staff.push({
+      id: "n9",
+      name: "Ava Reed",
+      qualified: false,
+      pto: 72,
+      target: 80,
+      group: "day",
+    });
+    state.periods[0].cells["n9:0"] = { code: "D", charge: false };
+    state.periods[0].cells["n1:0"] = { code: "e", charge: false };
+    state.staff[0].pto = 77;
+    state.settings.day = 4;
+    state.settings.night = 4;
+    localStorage.setItem(
+      "lw-local",
+      JSON.stringify({ state, version: 0, dirty: false }),
+    );
+  });
+  await page.reload();
+  await expect(page.locator(".nurse-name")).toHaveCount(8);
+  await expect(page.locator(".staffing-warning")).toContainText(
+    "2 day + 2 night",
+  );
+  await expect(page.locator('[data-cell="n1:0"]')).toHaveText("e");
+  const state = await page.evaluate(
+    () => JSON.parse(localStorage.getItem("lw-local")).state,
+  );
+  expect(state.staff[0].pto).toBe(77);
+  expect(state.archivedStaff[0].staff.pto).toBe(72);
+});
 test("roster edits persist offline and approvals debit PTO once", async ({
   page,
   context,
@@ -7,7 +45,7 @@ test("roster edits persist offline and approvals debit PTO once", async ({
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
   await page.waitForLoadState("networkidle");
-  await expect(page.locator(".shortfall strong")).toContainText("1248");
+  await expect(page.locator(".shortfall strong")).toContainText("64");
   await page.locator('[data-cell="n1:0"]').click();
   await page.locator('select[name="code"]').selectOption("e4");
   await page.locator('input[name="charge"]').uncheck();

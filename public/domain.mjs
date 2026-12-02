@@ -45,13 +45,12 @@ export function seed() {
     "Oliver Hayes",
     "Zoe Parker",
     "Liam Foster",
-    "Ava Reed",
   ];
   const staff = names.map((name, i) => ({
     id: `n${i + 1}`,
     group: i % 2 ? "night" : "day",
     name,
-    qualified: [0, 1, 4, 6].includes(i),
+    qualified: [0, 1, 6, 7].includes(i),
     pto: 80,
     target: 80,
   }));
@@ -64,7 +63,7 @@ export function seed() {
   };
   staff.forEach((n, i) => {
     for (let d = 0; d < 28; d++) {
-      if ((d + i) % 7 < 5)
+      if ((Math.floor(i / 2) + d) % 2 === 0)
         p.cells[`${n.id}:${d}`] = {
           code: i % 2 ? "N" : "D",
           charge: n.qualified,
@@ -73,6 +72,7 @@ export function seed() {
   });
   return {
     schema: 1,
+    staffingRevision: 2,
     active: p.id,
     staff,
     shifts,
@@ -80,8 +80,8 @@ export function seed() {
     requests: [],
     history: [],
     settings: {
-      day: 4,
-      night: 4,
+      day: 2,
+      night: 2,
       charge: 1,
       chargeScope: "shift",
       chargeConfirmed: true,
@@ -89,6 +89,85 @@ export function seed() {
       breakMinutes: 0,
     },
   };
+}
+export function migrateStaffing(state) {
+  if (state.staffingRevision === 2) return state;
+  const s = copy(state),
+    removed = s.staff.find((n) => n.id === "n9");
+  const legacyQualification =
+    s.staff.length === 9 &&
+    s.staff.every(
+      (n, i) =>
+        n.id === `n${i + 1}` && n.qualified === [0, 1, 4, 6].includes(i),
+    );
+  const unchangedPeriods = legacyQualification
+    ? s.periods.filter((p) => {
+        const expected = {};
+        for (let i = 0; i < 9; i++)
+          for (let day = 0; day < p.days; day++)
+            if ((day + i) % 7 < 5)
+              expected[`n${i + 1}:${day}`] = {
+                code: i % 2 ? "N" : "D",
+                charge: [0, 1, 4, 6].includes(i),
+              };
+        return (
+          Object.keys(p.cells).length === Object.keys(expected).length &&
+          Object.entries(expected).every(
+            ([key, c]) =>
+              p.cells[key]?.code === c.code &&
+              !!p.cells[key]?.charge === c.charge,
+          )
+        );
+      })
+    : [];
+  if (removed) {
+    const archive = {
+      staff: removed,
+      assignments: {},
+      requests: s.requests.filter(
+        (r) => r.staff === removed.id || r.other === removed.id,
+      ),
+    };
+    for (const p of s.periods) {
+      archive.assignments[p.id] = {};
+      for (const [key, c] of Object.entries(p.cells))
+        if (key.startsWith(removed.id + ":")) {
+          archive.assignments[p.id][key] = c;
+          delete p.cells[key];
+        }
+    }
+    s.archivedStaff = [...(s.archivedStaff || []), archive];
+    s.staff = s.staff.filter((n) => n.id !== removed.id);
+    s.requests = s.requests.filter(
+      (r) => r.staff !== removed.id && r.other !== removed.id,
+    );
+  }
+  if (unchangedPeriods.length) {
+    s.previousSchedules = [
+      ...(s.previousSchedules || []),
+      ...state.periods
+        .filter((p) => unchangedPeriods.some((old) => old.id === p.id))
+        .map(copy),
+    ];
+    for (const [i, n] of s.staff.entries())
+      n.qualified = [0, 1, 6, 7].includes(i);
+    for (const p of unchangedPeriods) {
+      p.cells = {};
+      s.staff.forEach((n, i) => {
+        for (let day = 0; day < p.days; day++)
+          if ((Math.floor(i / 2) + day) % 2 === 0)
+            p.cells[`${n.id}:${day}`] = {
+              code: i % 2 ? "N" : "D",
+              charge: n.qualified,
+            };
+      });
+    }
+  }
+  s.settings.day = 2;
+  s.settings.night = 2;
+  s.staffingRevision = 2;
+  for (const p of s.periods) p.status = "Draft";
+  return s;
 }
 export function hours(s, n, p = period(s), from = 0, to = p.days) {
   let total = 0;

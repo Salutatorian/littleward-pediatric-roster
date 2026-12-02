@@ -7,7 +7,51 @@ import {
   approveRequest,
   newPeriod,
   hours,
+  migrateStaffing,
 } from "../public/domain.mjs";
+test("default team contains eight nurses", () => {
+  assert.equal(seed().staff.length, 8);
+});
+test("two day and two night nurses with one charge per shift are assigned daily", () => {
+  const s = seed(),
+    v = validate(s);
+  assert.equal(s.settings.day, 2);
+  assert.equal(s.settings.night, 2);
+  for (const day of v.days) {
+    assert.equal(day.day, 2);
+    assert.equal(day.night, 2);
+    assert.equal(day.dayCharge, 1);
+    assert.equal(day.nightCharge, 1);
+  }
+  assert.equal(v.required, 1344);
+  assert.equal(v.available, 1280);
+  assert.equal(v.gap, 64);
+  assert.equal(v.safe, false);
+});
+test("existing schedules migrate staffing once and retain removed staff records", () => {
+  const s = seed();
+  delete s.staffingRevision;
+  s.staff.push({
+    id: "n9",
+    name: "Ava Reed",
+    qualified: false,
+    pto: 72,
+    target: 80,
+    group: "day",
+  });
+  s.periods[0].cells["n9:0"] = { code: "D", charge: false };
+  s.staff[0].pto = 77;
+  s.settings.day = 4;
+  s.settings.night = 4;
+  const updated = migrateStaffing(s);
+  assert.equal(updated.staff.length, 8);
+  assert.equal(updated.staff[0].pto, 77);
+  assert.equal(updated.settings.day, 2);
+  assert.equal(updated.archivedStaff[0].staff.pto, 72);
+  assert.equal(updated.archivedStaff[0].assignments.p1["n9:0"].code, "D");
+  updated.settings.day = 3;
+  assert.equal(migrateStaffing(updated).settings.day, 3);
+});
 test("two pay periods independently require 80 hours rather than just a 160h total", () => {
   const s = seed();
   s.periods[0].cells = {};
@@ -22,9 +66,9 @@ test("two pay periods independently require 80 hours rather than just a 160h tot
 test("infeasible staffing is explicit and shifts retain case and exact durations", () => {
   const s = seed();
   const v = validate(s);
-  assert.equal(v.required, 2688);
-  assert.equal(v.available, 1440);
-  assert.equal(v.gap, 1248);
+  assert.equal(v.required, 1344);
+  assert.equal(v.available, 1280);
+  assert.equal(v.gap, 64);
   assert.equal(s.shifts.e4.hours, 4.25);
   assert.equal(s.shifts.E4.start, "15:00");
   assert.equal(s.shifts.e4b.hours, 4.5);

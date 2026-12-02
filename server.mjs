@@ -8,7 +8,12 @@ import {
 } from "node:crypto";
 import { readFile, mkdir } from "node:fs/promises";
 import { resolve, extname } from "node:path";
-import { seed, checkState, validate } from "./public/domain.mjs";
+import {
+  seed,
+  checkState,
+  validate,
+  migrateStaffing,
+} from "./public/domain.mjs";
 await mkdir(process.env.DATA_DIR || "data", { recursive: true });
 const db = new DatabaseSync(
   resolve(process.env.DATA_DIR || "data", "littleward.sqlite"),
@@ -18,6 +23,40 @@ db.exec(
 );
 if (!db.prepare("SELECT id FROM roster").get())
   db.prepare("INSERT INTO roster VALUES(1,0,?)").run(JSON.stringify(seed()));
+const initial = db.prepare("SELECT * FROM roster WHERE id=1").get();
+const original = JSON.parse(initial.body),
+  updated = migrateStaffing(original);
+if (updated !== original) {
+  const entry = {
+    at: new Date().toISOString(),
+    actor: "System",
+    action: "Set staffing to 8 nurses, minimum 2 day and 2 night",
+    version: initial.version + 1,
+  };
+  updated.history = [entry, ...updated.history];
+  checkState(updated);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("UPDATE roster SET body=?,version=? WHERE id=1").run(
+      JSON.stringify(updated),
+      entry.version,
+    );
+    db.prepare(
+      "INSERT INTO audit(at,actor,action,version,before,after) VALUES(?,?,?,?,?,?)",
+    ).run(
+      entry.at,
+      entry.actor,
+      entry.action,
+      entry.version,
+      initial.body,
+      JSON.stringify(updated),
+    );
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}
 function addUser(name, password, role, staff) {
   if (
     !/^[a-zA-Z0-9_.-]{3,40}$/.test(name) ||
