@@ -209,7 +209,7 @@ function render() {
     v = validate(s),
     pending = s.requests.filter((r) => r.status === "Pending").length;
   $("#app").innerHTML =
-    `<main><div class="app-bar"><strong>Schedule</strong><div class="header-actions"><span class="connection">${!navigator.onLine ? "Offline · saved here" : mode === "local" ? "Saved on this device" : cache.dirty ? "Changes awaiting sync" : user ? "Shared workspace" : "Shared · sign in"}</span><button id="account">${user ? "Account" : "Connect team"}</button><button id="install" ${installPrompt ? "" : "hidden"}>Install app</button></div></div><nav class="sheet-nav">${["Roster", "Requests", "Team", "History", "Settings"].map((x) => `<button data-view="${x}" class="${view === x ? "active" : ""}">${x}${x === "Requests" && pending ? " (" + pending + ")" : ""}</button>`).join("")}</nav><div class="staffing-warning"><strong>Staffing:</strong> ${s.staff.length} staff · ${v.available}h available / ${v.required}h required · ${s.settings.day} day + ${s.settings.night} night daily. <span class="shortfall"><strong>${v.gap}</strong> h short.</span> Charge: ${s.settings.charge} per ${s.settings.chargeScope}. <button id="review">Review rules</button></div>${mode === "shared" && !user ? '<p class="notice">Sign in to sync shared changes. Cached schedules are available offline.</p>' : ""}<div id="content">${view === "Roster" ? roster(p, v) : view === "Requests" ? requests() : view === "Team" ? team() : view === "History" ? history() : settings()}</div></main>`;
+    `<main><div class="app-bar"><strong>Schedule</strong><div class="header-actions"><span class="connection">${!navigator.onLine ? "Offline · saved here" : mode === "local" ? "Saved on this device" : cache.dirty ? "Changes awaiting sync" : user ? "Shared workspace" : "Shared · sign in"}</span><button id="account">${user ? "Account" : "Connect team"}</button><button id="install" ${installPrompt ? "" : "hidden"}>Install app</button></div></div><nav class="sheet-nav">${["Roster", "Requests", "Team", "History", "Settings"].map((x) => `<button data-view="${x}" class="${view === x ? "active" : ""}">${x}${x === "Requests" && pending ? " (" + pending + ")" : ""}</button>`).join("")}</nav><div class="staffing-warning ${s.settings.allowOvertime ? "overtime-summary" : ""}"><strong>Coverage:</strong> ${s.settings.day} day + ${s.settings.night} night · ${s.staff.length} nurses · Charge: ${s.settings.charge} per ${s.settings.chargeScope} · ${s.settings.allowOvertime ? "Overtime:" : "Planning shortfall:"} <span class="shortfall"><strong>${s.settings.allowOvertime ? v.overtimeTotal : v.gap}</strong>h</span>${v.days.some((d) => d.day < s.settings.day || d.night < s.settings.night) ? " · UNDERSTAFFED: " + v.days.filter((d) => d.day < s.settings.day || d.night < s.settings.night).length + " days" : ""} <button id="review">Settings</button></div>${mode === "shared" && !user ? '<p class="notice">Sign in to sync shared changes. Cached schedules are available offline.</p>' : ""}<div id="content">${view === "Roster" ? roster(p, v) : view === "Requests" ? requests() : view === "Team" ? team() : view === "History" ? history() : settings()}</div></main>`;
   document.querySelectorAll("[data-view]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -266,7 +266,7 @@ function roster(p, v) {
                 })
                 .join("")}${Array.from({ length: payCount }, (_, i) => {
                 const h = hours(s, n, p, i * 14, Math.min(p.days, i * 14 + 14));
-                return `<td class="hours ${i === 0 ? "period-start" : ""} ${h !== n.target ? "hours-error" : ""}" title="Target ${n.target} hours per pay period">${h}<small> / ${n.target}</small></td>`;
+                return `<td class="hours ${i === 0 ? "period-start" : ""} ${h < n.target || (!s.settings.allowOvertime && h > n.target) ? "hours-error" : ""}" title="Target ${n.target} hours per pay period">${h}<small> / ${n.target}</small>${h > n.target ? `<small class="ot">OT ${Math.round((h - n.target) * 100) / 100}h</small>` : ""}</td>`;
               }).join("")}<td class="hours">${hours(s, n)}</td></tr>`,
           )
           .join("")
@@ -284,7 +284,7 @@ function roster(p, v) {
   return `<div class="sheet-controls"><label>Schedule <select id="period" aria-label="Scheduling period">${options(
     s.periods.map((p) => [p.id, `${p.start} · ${p.days} days`]),
     s.active,
-  )}</select></label><button id="newperiod" ${manager() ? "" : "disabled"}>New period</button><button id="request">Time off / swap request</button><button id="csv">Export CSV</button><button id="print">Print sheet</button><button id="publish" ${manager() ? "" : "disabled"}>Publish roster</button><input id="search" aria-label="Find a nurse" placeholder="Find a nurse" value="${esc(search)}"></div><section class="paper-sheet"><div class="sheet-title"><h1>PEDIATRIC UNIT NURSING WORK SCHEDULE</h1><p>${fmt(date(p, 0), { month: "long", day: "numeric", year: "numeric" })} to ${fmt(date(p, p.days - 1), { month: "long", day: "numeric", year: "numeric" })}</p><p>${p.days} days · ${payCount} × 14-day pay periods · 80h target per pay period · <strong>${p.status.toUpperCase()}</strong></p></div><div class="sheet-help">Yellow: working · /: off · c: charge · *: charge qualified</div><div class="table-scroll"><table class="roster paper-grid" aria-label="Day shift schedule">${cols}${headers("DAY SHIFT")}<tbody>${rows(visible.filter((n) => group(n) === "day"))}</tbody></table><table class="roster paper-grid night-section" aria-label="Night shift schedule">${cols}${headers("NIGHT SHIFT")}<tbody>${rows(visible.filter((n) => group(n) === "night"))}</tbody></table><table class="roster paper-grid coverage-table" aria-label="Daily coverage validation">${cols}<tbody>${coverageRows}</tbody></table></div><div class="sheet-notes"><div><strong>SHIFT KEY</strong><p>${Object.entries(
+  )}</select></label><button id="newperiod" ${manager() ? "" : "disabled"}>New period</button><button id="request">Time off / swap request</button><button id="csv">Export CSV</button><button id="print">Print sheet</button><button id="publish" ${manager() ? "" : "disabled"}>Publish roster</button><input id="search" aria-label="Find a nurse" placeholder="Find a nurse" value="${esc(search)}"></div><section class="paper-sheet"><div class="sheet-title"><h1>PEDIATRIC UNIT NURSING WORK SCHEDULE</h1><p>${fmt(date(p, 0), { month: "long", day: "numeric", year: "numeric" })} to ${fmt(date(p, p.days - 1), { month: "long", day: "numeric", year: "numeric" })}</p><p>${p.days} days · ${payCount} × 14-day pay periods · 80h regular per pay period · <strong>${p.status.toUpperCase()}</strong></p></div><div class="sheet-help">Yellow: working · /: off · c: charge · *: charge qualified</div><div class="table-scroll"><table class="roster paper-grid" aria-label="Day shift schedule">${cols}${headers("DAY SHIFT")}<tbody>${rows(visible.filter((n) => group(n) === "day"))}</tbody></table><table class="roster paper-grid night-section" aria-label="Night shift schedule">${cols}${headers("NIGHT SHIFT")}<tbody>${rows(visible.filter((n) => group(n) === "night"))}</tbody></table><table class="roster paper-grid coverage-table" aria-label="Daily coverage validation">${cols}<tbody>${coverageRows}</tbody></table></div><div class="sheet-notes"><div><strong>SHIFT KEY</strong><p>${Object.entries(
     s.shifts,
   )
     .filter(([code]) => code !== "OFF")
@@ -320,7 +320,7 @@ function team() {
           .map((x) => x[0])
           .join(
             "",
-          )}</span><h3>${esc(n.name)}</h3></div><p>${n.qualified ? "★ Charge qualified" : "Registered nurse"}</p><strong class="balance">${n.pto}<small> hours PTO</small></strong><p>${hours(s, n)} scheduled / ${n.target * Math.ceil(period(s).days / 14)} total target</p><button data-staff="${n.id}" ${manager() ? "" : "disabled"}>Edit staff details</button></article>`,
+          )}</span><h3>${esc(n.name)}</h3></div><p>${n.qualified ? "★ Charge qualified" : "Registered nurse"}</p><strong class="balance">${n.pto}<small> hours PTO</small></strong><p>${hours(s, n)} scheduled / ${n.target * Math.ceil(period(s).days / 14)} regular hours</p><button data-staff="${n.id}" ${manager() ? "" : "disabled"}>Edit staff details</button></article>`,
     )
     .join("")}</div></section>`;
 }
@@ -328,7 +328,7 @@ function history() {
   return `<section class="panel"><div class="panel-heading"><div><span class="eyebrow">AUDIT TRAIL</span><h2>History</h2></div><button id="backup">Export backup</button></div><div class="history">${s.history.length ? s.history.map((h) => `<article><span class="history-dot"></span><div><strong>${esc(h.action)}</strong><p>${esc(h.actor)} · ${esc(new Date(h.at).toLocaleString())}${h.version ? " · v" + h.version : ""}</p></div></article>`).join("") : '<p class="empty">No changes.</p>'}</div></section>`;
 }
 function settings() {
-  return `<section class="panel"><div class="panel-heading"><div><span class="eyebrow">PLANNING RULES</span><h2>Settings</h2></div><button id="rules" ${manager() ? "" : "disabled"}>Edit rules</button></div><div class="settings-grid"><article><h3>Coverage & hours</h3><p>${s.settings.day} day nurses · ${s.settings.night} night nurses daily</p><p>${s.settings.charge} charge nurse per ${s.settings.chargeScope} · ${s.settings.chargeConfirmed ? "Confirmed" : "Unconfirmed"}</p><p>${s.settings.planningHours}h planning shifts · ${s.settings.breakMinutes} unpaid minutes per worked shift</p><p>Worked hours only; leave excluded.</p></article><article><h3>Offline & shared access</h3><p>${mode === "local" ? "Storage: this browser." : "Storage: shared server and offline cache."}</p><button id="sync">Sync now</button> <button id="backup">Export backup</button> <button id="restore" ${manager() ? "" : "disabled"}>Restore backup</button><p>Sign-out keeps cached data on this device.</p></article></div><div class="notice">Confirm N and e4b times. Partial shifts do not count as full coverage. Do not enter patient information.</div><div class="shift-catalog">${Object.entries(
+  return `<section class="panel"><div class="panel-heading"><div><span class="eyebrow">PLANNING RULES</span><h2>Settings</h2></div><button id="rules" ${manager() ? "" : "disabled"}>Edit rules</button></div><div class="settings-grid"><article><h3>Coverage & hours</h3><p>${s.settings.day} day nurses · ${s.settings.night} night nurses daily</p><p>${s.settings.charge} charge nurse per ${s.settings.chargeScope} · ${s.settings.chargeConfirmed ? "Confirmed" : "Unconfirmed"}</p><p>${s.settings.planningHours}h planning shifts · ${s.settings.breakMinutes} unpaid minutes per worked shift</p><p>Worked hours only; leave excluded. Overtime: ${s.settings.allowOvertime ? "allowed" : "not allowed"}.</p></article><article><h3>Offline & shared access</h3><p>${mode === "local" ? "Storage: this browser." : "Storage: shared server and offline cache."}</p><button id="sync">Sync now</button> <button id="backup">Export backup</button> <button id="restore" ${manager() ? "" : "disabled"}>Restore backup</button><p>Sign-out keeps cached data on this device.</p></article></div><div class="notice">Confirm N and e4b times. Partial shifts do not count as full coverage. Do not enter patient information.</div><div class="shift-catalog">${Object.entries(
     s.shifts,
   )
     .map(
@@ -453,7 +453,7 @@ function bind() {
     if (!v.safe) {
       openModal(
         "Roster cannot be published yet",
-        `<p>${v.gap} planning hours short; ${v.unmet.length} staff differ from target; coverage and charge assignments must meet the rules every day. Adjust staffing, assignments, or confirmed requirements.</p><button type="button" id="closecheck">Return to draft</button>`,
+        `<p>${v.days.filter((d) => d.day < s.settings.day || d.night < s.settings.night).length} understaffed days; ${v.unmet.length} staff below regular hours${s.settings.allowOvertime ? "" : " or above allowed hours"}. Check charge coverage.</p><button type="button" id="closecheck">Return to draft</button>`,
       );
       $("#closecheck").onclick = () => $("#modal").close();
       return;
@@ -567,7 +567,7 @@ function bind() {
           ["period", "Distinct charge staff per period"],
         ],
         s.settings.chargeScope,
-      )}</select></label><label class="check"><input name="confirmed" type="checkbox" ${s.settings.chargeConfirmed ? "checked" : ""}> Charge rule confirmed</label><button class="primary">Save planning rules</button>`,
+      )}</select></label><label class="check"><input name="confirmed" type="checkbox" ${s.settings.chargeConfirmed ? "checked" : ""}> Charge rule confirmed</label><label class="check"><input name="allowOvertime" type="checkbox" ${s.settings.allowOvertime ? "checked" : ""}> Allow overtime above regular hours</label><button class="primary">Save planning rules</button>`,
       (f) => {
         const next = copy(s);
         for (const k of [
@@ -578,6 +578,7 @@ function bind() {
           "breakMinutes",
         ])
           next.settings[k] = +f[k];
+        next.settings.allowOvertime = !!f.allowOvertime;
         next.settings.chargeScope = f.chargeScope;
         next.settings.chargeConfirmed = !!f.confirmed;
         for (const p of next.periods) p.status = "Draft";

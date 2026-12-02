@@ -26,7 +26,20 @@ test("two day and two night nurses with one charge per shift are assigned daily"
   assert.equal(v.required, 1344);
   assert.equal(v.available, 1280);
   assert.equal(v.gap, 64);
-  assert.equal(v.safe, false);
+  assert.equal(v.safe, true);
+  assert.equal(s.settings.allowOvertime, true);
+  assert.equal(v.overtimeTotal, 120);
+  assert.equal(v.unmet.length, 0);
+});
+test("overtime is calculated per pay period and can be disabled", () => {
+  const s = seed();
+  assert.equal(
+    hours(s, s.staff[0], s.periods[0], 0, 14) - s.staff[0].target,
+    7.5,
+  );
+  s.settings.allowOvertime = false;
+  assert.equal(validate(s).safe, false);
+  assert.equal(validate(s).unmet.length, 8);
 });
 test("existing schedules migrate staffing once and retain removed staff records", () => {
   const s = seed();

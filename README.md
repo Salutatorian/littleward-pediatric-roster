@@ -24,14 +24,14 @@ No npm install is needed to run the app: the server uses Node's built-in HTTP, c
 ## Staffing assumptions
 
 - Default: 28-day schedule split into two 14-day pay periods, eight nurses, 80 worked hours each per pay period (160 per schedule), two full day positions and two full night positions daily.
-- **1,344 required hours vs 1,280 available: 64 hours short**, using the requested 12-hour planning assumption. More staff, shorter coverage, or changed requirements are necessary. The sheet shows all 28 days together, with PP1 and PP2 hours columns and a landscape print layout. The example roster assigns two day and two night nurses daily. At 12.5 elapsed hours, seven D/N shifts total 87.5 hours per nurse per pay period, so the example remains a draft with hours flagged. Each 14-day pay period has its own 80-hour validation; total 160 alone cannot hide an imbalance between pay periods. Period length is configurable.
+- **1,344 required hours vs 1,280 available: 64 hours short**, using the requested 12-hour planning assumption. More staff, shorter coverage, or changed requirements are necessary. The sheet shows all 28 days together, with PP1 and PP2 hours columns and a landscape print layout. The example roster assigns two day and two night nurses daily. At 12.5 elapsed hours, seven D/N shifts total 87.5 hours per nurse per pay period: 80 regular + 7.5 overtime (15 overtime per 28-day schedule). Overtime is allowed by default, as confirmed by the user. The example can be published with 120 total overtime hours; unpaid break settings change that total. Each 14-day pay period has its own 80-hour validation; total 160 alone cannot hide an imbalance between pay periods. Period length is configurable.
 - Confirmed by the user: **at least two nurses on days and two on nights, with one charge nurse on every shift**. Rules remain configurable.
 - Exact case-sensitive codes: R, HO, D 07:00–19:30, d 07:00–15:30, e 11:00–19:00, e4 11:00–15:15, E4 15:00–19:15, ML, CL.
 - **e4b 15:00–19:30** preserves the conflicting second lowercase e4 definition. It is labeled for confirmation.
 - **N 19:00–07:30** is an added, configurable night shift and needs confirmation.
 - **PTO** and **OFF** are added codes. PTO approval deducts the entered hours exactly once. Leave does not automatically credit worked hours; leave accrual and payroll integration are not included.
 - D and N are 12.5 elapsed hours. Configure unpaid breaks separately; the capacity warning uses the independent 12-hour planning assumption. Short shifts do not satisfy a full day/night position unless the manager explicitly changes their coverage classification.
-- Publish is blocked until coverage, charge assignments and target hours meet the rules. Changes reopen drafts. This is a scheduling aid; local labor rules, fatigue limits, skill mix, handover policy, and payroll need organization-specific review before operational rollout.
+- Publish is blocked until coverage, charge assignments and regular hours meet the rules. Allowed overtime does not block publishing; disabling overtime restores the upper hours limit. Changes reopen drafts. This is a scheduling aid; local labor rules, fatigue limits, skill mix, handover policy, and payroll need organization-specific review before operational rollout.
 
 ## Shared synchronization and audit
 

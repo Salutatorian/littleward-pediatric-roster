@@ -1,4 +1,15 @@
 import { test, expect } from "@playwright/test";
+test("overtime is shown per pay period and a covered roster can be published", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator(".nurse-name")).toHaveCount(8);
+  await expect(page.locator(".ot")).toHaveCount(16);
+  await expect(page.locator(".ot").first()).toHaveText("OT 7.5h");
+  await page.getByRole("button", { name: "Publish roster" }).click();
+  await expect(page.locator(".sheet-title")).toContainText("PUBLISHED");
+  await expect(page.locator("#modal")).not.toBeVisible();
+});
 test("saved local rosters use eight staff and new coverage without losing edits", async ({
   page,
 }) => {
@@ -45,7 +56,7 @@ test("roster edits persist offline and approvals debit PTO once", async ({
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
   await page.waitForLoadState("networkidle");
-  await expect(page.locator(".shortfall strong")).toContainText("64");
+  await expect(page.locator(".shortfall strong")).toContainText("120");
   await page.locator('[data-cell="n1:0"]').click();
   await page.locator('select[name="code"]').selectOption("e4");
   await page.locator('input[name="charge"]').uncheck();
@@ -97,6 +108,10 @@ test("desktop presentation and invalid publication warning", async ({
 }) => {
   await page.setViewportSize({ width: 1550, height: 1100 });
   await page.goto("/");
+  await page.locator('[data-cell="n1:0"]').click();
+  await page.locator('select[name="code"]').selectOption("OFF");
+  await page.locator('input[name="charge"]').uncheck();
+  await page.getByRole("button", { name: "Save assignment" }).click();
   await page.getByRole("button", { name: "Publish roster" }).click();
   await expect(
     page.getByRole("heading", { name: "Roster cannot be published yet" }),

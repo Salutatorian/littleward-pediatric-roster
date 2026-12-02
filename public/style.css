@@ -755,3 +755,16 @@ dialog p {
     width: 50px;
   }
 }
+
+.overtime-summary {
+  background: #fff;
+  border-color: #888;
+}
+.overtime-summary .shortfall {
+  color: #111;
+}
+.hours .ot {
+  display: block;
+  color: #111;
+  font-size: 0.65rem;
+}

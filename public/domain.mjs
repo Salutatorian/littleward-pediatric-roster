@@ -73,6 +73,7 @@ export function seed() {
   return {
     schema: 1,
     staffingRevision: 2,
+    overtimeRevision: 1,
     active: p.id,
     staff,
     shifts,
@@ -82,6 +83,7 @@ export function seed() {
     settings: {
       day: 2,
       night: 2,
+      allowOvertime: true,
       charge: 1,
       chargeScope: "shift",
       chargeConfirmed: true,
@@ -91,7 +93,7 @@ export function seed() {
   };
 }
 export function migrateStaffing(state) {
-  if (state.staffingRevision === 2) return state;
+  if (state.staffingRevision === 2) return migrateOvertime(state);
   const s = copy(state),
     removed = s.staff.find((n) => n.id === "n9");
   const legacyQualification =
@@ -125,7 +127,9 @@ export function migrateStaffing(state) {
       staff: removed,
       assignments: {},
       requests: s.requests.filter(
-        (r) => r.staff === removed.id || r.other === removed.id,
+        (r) =>
+          r.staff === removed.id ||
+          (r.type === "Swap" && r.other === removed.id),
       ),
     };
     for (const p of s.periods) {
@@ -139,7 +143,9 @@ export function migrateStaffing(state) {
     s.archivedStaff = [...(s.archivedStaff || []), archive];
     s.staff = s.staff.filter((n) => n.id !== removed.id);
     s.requests = s.requests.filter(
-      (r) => r.staff !== removed.id && r.other !== removed.id,
+      (r) =>
+        r.staff !== removed.id &&
+        !(r.type === "Swap" && r.other === removed.id),
     );
   }
   if (unchangedPeriods.length) {
@@ -150,7 +156,7 @@ export function migrateStaffing(state) {
         .map(copy),
     ];
     for (const [i, n] of s.staff.entries())
-      n.qualified = [0, 1, 6, 7].includes(i);
+      if ([0, 1, 6, 7].includes(i)) n.qualified = true;
     for (const p of unchangedPeriods) {
       p.cells = {};
       s.staff.forEach((n, i) => {
@@ -158,15 +164,24 @@ export function migrateStaffing(state) {
           if ((Math.floor(i / 2) + day) % 2 === 0)
             p.cells[`${n.id}:${day}`] = {
               code: i % 2 ? "N" : "D",
-              charge: n.qualified,
+              charge: [0, 1, 6, 7].includes(i),
             };
       });
     }
   }
   s.settings.day = 2;
   s.settings.night = 2;
+  s.settings.allowOvertime = true;
+  s.overtimeRevision = 1;
   s.staffingRevision = 2;
   for (const p of s.periods) p.status = "Draft";
+  return s;
+}
+function migrateOvertime(state) {
+  if (state.overtimeRevision === 1) return state;
+  const s = copy(state);
+  s.settings.allowOvertime = true;
+  s.overtimeRevision = 1;
   return s;
 }
 export function hours(s, n, p = period(s), from = 0, to = p.days) {
@@ -226,13 +241,30 @@ export function validate(s) {
     available,
     required,
     gap: Math.max(0, required - available),
+    overtimeTotal:
+      Math.round(
+        s.staff.reduce(
+          (sum, n) =>
+            sum +
+            Array.from({ length: Math.ceil(p.days / 14) }, (_, i) =>
+              Math.max(
+                0,
+                hours(s, n, p, i * 14, Math.min(p.days, (i + 1) * 14)) -
+                  n.target,
+              ),
+            ).reduce((a, b) => a + b, 0),
+          0,
+        ) * 100,
+      ) / 100,
     days,
     chargeOK,
     designated,
     unmet: s.staff.filter((n) =>
       Array.from({ length: Math.ceil(p.days / 14) }, (_, i) =>
         hours(s, n, p, i * 14, Math.min(p.days, (i + 1) * 14)),
-      ).some((h) => h !== n.target),
+      ).some(
+        (h) => h < n.target || (!s.settings.allowOvertime && h > n.target),
+      ),
     ),
     safe:
       days.every(
@@ -245,7 +277,9 @@ export function validate(s) {
       s.staff.every((n) =>
         Array.from({ length: Math.ceil(p.days / 14) }, (_, i) =>
           hours(s, n, p, i * 14, Math.min(p.days, (i + 1) * 14)),
-        ).every((h) => h === n.target),
+        ).every(
+          (h) => h >= n.target && (s.settings.allowOvertime || h === n.target),
+        ),
       ) &&
       s.settings.chargeConfirmed,
   };

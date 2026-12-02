@@ -30,7 +30,7 @@ if (updated !== original) {
   const entry = {
     at: new Date().toISOString(),
     actor: "System",
-    action: "Set staffing to 8 nurses, minimum 2 day and 2 night",
+    action: "Updated staffing and overtime rules",
     version: initial.version + 1,
   };
   updated.history = [entry, ...updated.history];
